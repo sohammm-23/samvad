@@ -10,9 +10,9 @@
 ## Overall
 
 ```
-[████████████████████████████████████░░░░]  85%
+[███████████████████████████████████████░]  88%
 ```
-*Docs, diagrams, schema, and design system complete. Remaining 15% = UI redesign (awaiting direction choice) + live-audio runs with real API keys + demo video.*
+*Code, tests, security, docs, diagrams, and UI design applied. Remaining 12% = live-audio runs with real API keys + real metric numbers + demo video.*
 
 | Milestone | Progress | Status |
 |---|---|---|
@@ -22,7 +22,7 @@
 | M3 Escalation & takeover loop | `████████░░ 80%` | ✅ code+tests · ⏳ live-audio pending |
 | M4 Security hardening | `██████████ 100%` | ✅ done, tested |
 | M5 Metrics & reporting | `█████████░ 90%` | ✅ code done · ⏳ real numbers pending |
-| M6 Presentation (README, diagrams, video) | `███████░░░ 70%` | 🔶 UI redesign awaiting direction choice |
+| M6 Presentation (README, diagrams, video) | `████████░░ 80%` | 🔶 UI applied · video + live numbers pending |
 
 ---
 
@@ -89,7 +89,7 @@
 - [x] `docs/diagrams/*.eraser` — polished Eraser.io versions for blog/social use
 - [x] `docs/handoff-packet.schema.json` — versioned JSON Schema (adoptable artifact)
 - [x] `docs/DESIGN.md` — "Midnight Console" design system v1 (color = who is speaking)
-- [ ] **UI redesign** — ⏸ paused: showing design alternatives before touching `web/index.html`
+- [x] **UI redesign** — applied: "Editorial Warm" (Wispr Flow DNA × shadcn tokens) in `web/index.html`; system documented in `docs/DESIGN.md`
 - [ ] Record 60s demo video (interrupt + "arre ruk ruk" + escalation + desk takeover)
 - [ ] LinkedIn post (diagram + 3 learnings + 1 number)
 
@@ -119,4 +119,5 @@
 |---|---|---|
 | 2026-11-25 | Full v1 build: scaffold, core logic, takeover loop, security, 36 tests | ✅ all green · server boots · `pytest 36/36` |
 | 2026-11-25 (2) | Docs batch: README + mermaid diagrams + eraser files + handoff JSON Schema + DESIGN.md v1 | ✅ committed · UI redesign paused for direction choice |
+| 2026-11-25 (3) | UI redesign applied: "Editorial Warm" — Wispr Flow inspiration (floating call bar, event chips, serif hero) + shadcn token system | ✅ DESIGN.md updated · JS/logic untouched |
 | next | UI redesign (chosen direction) · live run with GROQ_API_KEY → real metrics · demo video | ⬜ |

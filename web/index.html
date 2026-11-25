@@ -2,64 +2,150 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Samvad — caller</title>
+<title>Samvad — voice agent</title>
 <style>
-  body { font-family: -apple-system, system-ui, sans-serif; background:#0f1115; color:#e6e6e6; margin:0; padding:24px; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  .sub { color:#8b93a1; font-size: 13px; margin-bottom: 18px; }
-  .row { display:flex; gap:12px; align-items:center; margin-bottom:14px; flex-wrap:wrap; }
-  button { background:#2563eb; color:#fff; border:0; padding:10px 18px; border-radius:8px; font-size:14px; cursor:pointer; }
-  button.stop { background:#dc2626; }
-  button.desk { background:#d97706; }
-  button:disabled { background:#374151; cursor:default; }
-  #state { font-family: ui-monospace, monospace; background:#1c2130; padding:6px 12px; border-radius:6px; font-size:13px; }
-  #state.agent_speaking { color:#f59e0b; }
-  #state.user_speaking { color:#10b981; }
-  .flash { color:#ef4444; font-weight:600; height:20px; font-size:13px; }
-  .grid { display:flex; gap:16px; }
-  .col { flex:1; background:#161a23; border-radius:10px; padding:14px; min-height:300px; }
-  .col h2 { font-size:13px; text-transform:uppercase; letter-spacing:.08em; color:#8b93a1; margin:0 0 10px; }
-  .line { font-size:13px; padding:4px 0; border-bottom:1px solid #222836; }
-  .you { color:#93c5fd; } .agent { color:#e6e6e6; } .bc { color:#a78bfa; font-style:italic; }
-  .stopmark { color:#ef4444; font-weight:600; }
-  .badge { display:inline-block; background:#dc2626; color:#fff; font-size:10px; font-weight:700; padding:1px 7px; border-radius:10px; }
-  /* handoff console card (caller view) */
-  #hoCard { border:1px solid #7f1d1d; border-radius:8px; padding:12px; background:#1a0f10; }
-  .ho-badge { display:inline-block; background:#dc2626; color:#fff; font-size:11px; font-weight:700; padding:2px 8px; border-radius:10px; letter-spacing:.05em; }
-  .ho-meta { color:#9ca3af; font-size:12px; margin:8px 0; }
-  .ho-sec { font-size:11px; color:#8b93a1; text-transform:uppercase; letter-spacing:.08em; margin:10px 0 3px; }
-  .ho-val { font-size:13px; color:#e5e7eb; }
-  #hoStatus { margin-top:10px; font-size:13px; color:#fbbf24; }
-  #rawBtn { background:#374151; font-size:11px; padding:4px 10px; margin-top:10px; }
-  #raw { display:none; white-space:pre-wrap; font-family: ui-monospace, monospace; font-size:10.5px; color:#9ca3af; margin-top:8px; }
+  /* ===== Editorial Warm — Wispr Flow DNA × shadcn token system ===== */
+  :root {
+    /* shadcn-style tokens, warm-neutral light theme */
+    --background:#FAF8F4; --foreground:#1C1917;
+    --card:#FFFFFF; --card-fg:#1C1917;
+    --muted:#F4F0E8; --muted-fg:#78716C;
+    --border:#E7E2D9; --input:#DDD6CB; --ring:#A8A29E;
+    --primary:#1C1917; --primary-fg:#FAF8F4; --primary-hover:#33302B;
+    --destructive:#DC2626; --destructive-fg:#B91C1C;
+    --destructive-soft:#FEF2F2; --destructive-border:#FECACA;
+    --radius:12px;
+    /* state colors (color = who is speaking), light-theme tuned */
+    --user:#059669; --agent:#B45309; --bc:#7C3AED; --desk:#C2410C;
+    --bc-soft:#F5F3FF; --bc-border:#DDD6FE; --bc-fg:#6D28D9;
+    --serif:Georgia,'Times New Roman',serif;
+    --sans:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  * { box-sizing:border-box; }
+  body { font-family:var(--sans); background:var(--background); color:var(--foreground);
+         margin:0; padding:32px 24px 48px; font-size:13.5px; color-scheme:light; }
+
+  /* hero (Wispr editorial heading) */
+  .hero { max-width:1120px; margin:0 auto 22px; }
+  h1 { font-family:var(--serif); font-size:34px; font-weight:700; margin:0; letter-spacing:-.01em; }
+  .hero-tag { font-family:var(--serif); font-style:italic; font-size:21px;
+              color:#44403C; margin:6px 0 8px; }
+  .sub { color:var(--muted-fg); font-size:13px; margin:0; }
+
+  /* floating control bar (Wispr Flow-bar aesthetic) */
+  .controls { max-width:1120px; margin:0 auto 22px; background:var(--card);
+              border:1px solid var(--border); border-radius:999px; padding:10px 16px;
+              display:flex; gap:12px; align-items:center;
+              box-shadow:0 1px 2px rgba(28,25,23,.05), 0 12px 32px rgba(28,25,23,.07); }
+
+  /* shadcn-style buttons, Wispr-pill shape */
+  button { font-family:var(--sans); background:var(--primary); color:var(--primary-fg);
+           border:1px solid transparent; padding:9px 20px; border-radius:999px;
+           font-size:13.5px; font-weight:500; cursor:pointer; transition:background .15s ease, border-color .15s ease; }
+  button:hover:not(:disabled) { background:var(--primary-hover); }
+  button:disabled { opacity:.45; cursor:default; background:var(--primary); }
+  button.stop { background:var(--card); color:var(--destructive-fg); border-color:var(--destructive-border); }
+  button.stop:hover:not(:disabled) { background:var(--destructive-soft); }
+  button.desk { background:var(--card); color:var(--foreground); border-color:var(--border); }
+  button.desk:hover:not(:disabled) { background:var(--muted); }
+  button.desk::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%;
+                        background:var(--desk); margin-right:8px; vertical-align:1px; }
+
+  /* state pill: color = who is speaking */
+  #state { display:inline-flex; align-items:center; gap:8px; font-family:var(--mono);
+           background:var(--muted); border:1px solid var(--border); border-radius:999px;
+           padding:8px 14px; font-size:12.5px; color:var(--muted-fg); }
+  #state::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--ring); }
+  #state.user_speaking { color:var(--user); } #state.user_speaking::before { background:var(--user); }
+  #state.thinking { color:var(--bc-fg); } #state.thinking::before { background:var(--bc); }
+  #state.agent_speaking { color:var(--agent); } #state.agent_speaking::before { background:var(--agent); }
+  .flash { font-family:var(--mono); color:var(--destructive-fg); font-weight:600; font-size:12.5px; min-height:20px; }
+
+  .badge { display:inline-block; background:var(--destructive); color:#fff; font-size:10px;
+           font-weight:700; padding:1px 7px; border-radius:999px; margin-left:2px; }
+
+  /* cards (shadcn Card) */
+  .grid { max-width:1120px; margin:0 auto; display:flex; gap:16px; }
+  .col { flex:1; background:var(--card); border:1px solid var(--border); border-radius:16px;
+         padding:18px; min-height:320px;
+         box-shadow:0 1px 2px rgba(28,25,23,.04), 0 8px 24px rgba(28,25,23,.05); }
+  .col h2 { font-size:11.5px; text-transform:uppercase; letter-spacing:.1em;
+            color:var(--muted-fg); font-weight:600; margin:0 0 12px; }
+
+  /* Wispr-style event chips (the "Filler identified" steal) */
+  .line { font-size:12.5px; line-height:1.5; margin:0 0 8px; padding:7px 12px;
+          background:var(--muted); border:1px solid var(--border); border-radius:999px;
+          width:fit-content; max-width:100%; color:var(--foreground); }
+  .you { background:var(--card); }
+  .agent { background:var(--card); color:var(--foreground); }
+  .me { background:#ECFDF5; border-color:#A7F3D0; color:#065F46; }
+  .bc { background:var(--bc-soft); border-color:var(--bc-border); color:var(--bc-fg); }
+  .stopmark { background:var(--destructive-soft); border-color:var(--destructive-border);
+              color:var(--destructive-fg); font-family:var(--mono); }
+  .muted { color:var(--muted-fg); }
+
+  /* handoff console card — shadcn destructive-tinted Card */
+  #hoCard { background:var(--destructive-soft); border:1px solid var(--destructive-border);
+            border-radius:16px; padding:14px; }
+  .ho-badge { display:inline-block; background:#B91C1C; color:#fff; font-size:10.5px;
+              font-weight:600; padding:3px 10px; border-radius:999px; letter-spacing:.04em; }
+  .ho-meta { font-family:var(--mono); font-size:12px; color:var(--muted-fg); margin:9px 0 2px; }
+  .ho-meta b { color:var(--foreground); font-weight:600; }
+  .ho-sec { font-size:10.5px; color:var(--muted-fg); text-transform:uppercase;
+            letter-spacing:.09em; margin:12px 0 3px; font-weight:600; }
+  .ho-val { font-size:13px; line-height:1.55; color:var(--foreground); }
+  #hoStatus { margin-top:12px; font-size:12.5px; color:var(--agent); }
+  #rawBtn { background:transparent; color:#991B1B; border:1px solid var(--destructive-border);
+            font-size:11px; padding:5px 12px; margin-top:12px; }
+  #rawBtn:hover:not(:disabled) { background:#fff; }
+  #raw { display:none; white-space:pre-wrap; font-family:var(--mono); font-size:10.5px;
+         color:#7F1D1D; background:#fff; border:1px solid var(--destructive-border);
+         border-radius:10px; padding:10px; margin-top:8px; }
   .hidden { display:none; }
-  #noho { color:#4b5563; font-size:12px; }
-  /* ---- agent desk modal ---- */
-  .backdrop { position:fixed; inset:0; background:rgba(0,0,0,.65); display:none; align-items:flex-start; justify-content:center; z-index:50; }
+  #noho { color:var(--muted-fg); font-size:12.5px; }
+
+  /* agent desk modal — shadcn Dialog (overlay blur, centered card) */
+  .backdrop { position:fixed; inset:0; background:rgba(28,25,23,.45);
+              backdrop-filter:blur(4px); -webkit-backdrop-filter:blur(4px);
+              display:none; align-items:flex-start; justify-content:center; z-index:50; }
   .backdrop.open { display:flex; }
-  .modal { background:#141926; border:1px solid #334155; border-radius:12px; width:min(860px, 92vw); margin-top:6vh; padding:18px; box-shadow:0 20px 60px rgba(0,0,0,.6); }
-  .mhead { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }
-  .mhead h2 { margin:0; font-size:16px; }
-  .mhead button { background:#374151; padding:6px 12px; }
+  .modal { background:var(--card); border:1px solid var(--border); border-radius:16px;
+           width:min(880px,94vw); margin-top:7vh; padding:20px;
+           box-shadow:0 24px 60px rgba(28,25,23,.18); }
+  .mhead { display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; }
+  .mhead h2 { font-family:var(--serif); font-size:20px; font-weight:700; margin:0; }
+  .mhead button { background:transparent; color:var(--muted-fg); border-color:transparent; padding:6px 14px; }
+  .mhead button:hover:not(:disabled) { background:var(--muted); }
   .mcols { display:flex; gap:14px; }
-  .mcol { flex:1; background:#0f1420; border-radius:8px; padding:12px; min-height:260px; }
-  .mcol h3 { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:#8b93a1; margin:0 0 8px; }
-  #deskLog { font-size:13px; max-height:240px; overflow:auto; }
-  .muted { color:#4b5563; }
-  #deskSay { flex:1; box-sizing:border-box; background:#0f1115; color:#e6e6e6; border:1px solid #374151; border-radius:8px; padding:9px 10px; font-size:13px; }
-  #deskStatus { color:#fbbf24; font-size:12px; margin-top:8px; min-height:16px; }
+  .mcol { flex:1; background:var(--background); border:1px solid var(--border);
+          border-radius:12px; padding:14px; min-height:260px; }
+  .mcol h3 { font-size:11px; text-transform:uppercase; letter-spacing:.09em;
+             color:var(--muted-fg); font-weight:600; margin:0 0 10px; }
+  #deskLog { font-size:12.5px; max-height:240px; overflow:auto; }
+  #deskLog .line { background:var(--card); }
+  input { font-family:var(--sans); font-size:13.5px; color:var(--foreground); }
+  #deskSay { flex:1; background:var(--card); border:1px solid var(--input); border-radius:10px;
+             padding:9px 12px; color-scheme:light; }
+  #deskSay:focus { outline:none; border-color:var(--ring); box-shadow:0 0 0 3px rgba(168,162,158,.25); }
+  #deskStatus { color:var(--agent); font-size:12px; margin-top:10px; min-height:16px; font-family:var(--mono); }
 </style>
 </head>
 <body>
-  <h1>Samvad</h1>
-  <div class="sub">speak after Start · interrupt mid-sentence · “acha acha” = noise · “bakwas mat karo” = escalation</div>
-  <div class="row">
+  <div class="hero">
+    <h1>Samvad</h1>
+    <p class="hero-tag">Don’t wait, <em>just interrupt.</em></p>
+    <p class="sub">Speak after Start · interrupt mid-sentence · “acha acha” = noise · “bakwas mat karo” = escalation</p>
+  </div>
+
+  <div class="controls">
     <button id="start">Start</button>
     <button id="stop" class="stop" disabled>Stop</button>
     <div id="state">idle</div>
     <div id="flash" class="flash"></div>
     <button id="deskBtn" class="desk">Agent desk <span id="deskBadge" class="badge hidden">1</span></button>
   </div>
+
   <div class="grid">
     <div class="col"><h2>Transcript</h2><div id="tl"></div></div>
     <div class="col"><h2>Dynamics feed</h2><div id="feed"></div></div>
@@ -71,30 +157,30 @@
         <div class="ho-sec">Why the call is here</div>
         <div class="ho-val" id="hoWhy"></div>
         <div class="ho-sec">AI status</div>
-        <div class="ho-val" id="hoStatus">notifying available agents…</div>
+        <div class="ho-val" id="hoStatus">notifying available agents… (open the Agent desk ↑)</div>
         <button id="rawBtn">view raw packet</button>
         <pre id="raw"></pre>
       </div>
     </div>
   </div>
 
-  <!-- ===== agent desk popup (same tab) ===== -->
+  <!-- ===== agent desk popup (same tab, shadcn Dialog) ===== -->
   <div id="deskBackdrop" class="backdrop">
     <div class="modal">
       <div class="mhead"><h2>Agent desk</h2><button id="deskClose">close</button></div>
       <div class="mcols">
         <div class="mcol">
           <h3>Incoming escalation</h3>
-          <div id="deskIncoming" class="muted" style="font-size:12px">waiting for escalations…</div>
+          <div id="deskIncoming" class="muted" style="font-size:12.5px">waiting for escalations…</div>
           <div id="deskCard" class="hidden">
-            <span class="badge">ESCALATION · WARM TRANSFER</span>
+            <span class="ho-badge">ESCALATION · WARM TRANSFER</span>
             <div class="ho-meta">trigger <b id="pkTrigger"></b> · intent <b id="pkIntent"></b> · conf <b id="pkConf"></b></div>
             <div class="ho-sec">Why the call is here</div><div class="ho-val" id="pkWhy"></div>
-            <div class="ho-sec">Transcript so far</div><div class="ho-val" id="pkTranscript" style="font-size:12px;color:#cbd5e1"></div>
+            <div class="ho-sec">Transcript so far</div><div class="ho-val" id="pkTranscript" style="font-size:12.5px;color:#44403C"></div>
             <div class="ho-sec">Suggested opening line</div>
-            <input id="deskFirst" style="width:100%;box-sizing:border-box;background:#0f1115;color:#e6e6e6;border:1px solid #374151;border-radius:8px;padding:8px 10px;font-size:13px">
-            <div class="row" style="margin-top:10px">
-              <button class="desk" id="deskAccept">Accept call</button>
+            <input id="deskFirst" style="width:100%;background:var(--card);border:1px solid var(--input);border-radius:10px;padding:9px 12px;font-size:13.5px;color-scheme:light">
+            <div style="margin-top:12px">
+              <button id="deskAccept">Accept call</button>
             </div>
           </div>
         </div>
@@ -105,7 +191,7 @@
             <input id="deskSay" placeholder="type what the caller should hear…">
             <button id="deskSend" disabled>Speak</button>
           </div>
-          <button class="stop" id="deskBack" disabled style="margin-top:8px">Return to AI</button>
+          <button class="stop" id="deskBack" disabled style="margin-top:10px">Return to AI</button>
         </div>
       </div>
       <div id="deskStatus"></div>
@@ -196,7 +282,7 @@ $("start").onclick = async () => {
     } else if (m.type === "audio") {
       playAudio(m.data);
     } else if (m.type === "agent_stopped") {
-      feed(`stopped mid-word in ${m.latency_ms}ms`, "stopmark");
+      feed(`barge-in · stopped mid-word · ${m.latency_ms}ms`, "stopmark");
       $("flash").textContent = "interrupted — " + m.latency_ms + "ms";
       setTimeout(() => $("flash").textContent = "", 2500);
     } else if (m.type === "agent_said") {
@@ -209,7 +295,7 @@ $("start").onclick = async () => {
       $("hoWhy").textContent = m.packet.summary;
       $("raw").textContent = JSON.stringify(m.packet, null, 2);
       $("hoStatus").textContent = "notifying available agents… (open the Agent desk ↑)";
-      feed("escalation: " + m.packet.trigger, "stopmark");
+      feed("escalation suggested: " + m.packet.trigger, "stopmark");
     } else if (m.type === "human_connected") {
       $("hoStatus").textContent = "Human agent connected — speak normally; the AI is paused.";
     } else if (m.type === "ai_resumed") {
@@ -220,7 +306,7 @@ $("start").onclick = async () => {
       feed("error: " + m.message, "stopmark");
     }
   };
-  ws.onclose = ev => { feed("disconnected (" + ev.code + ")"); $("start").disabled = false; $("stop").disabled = true; stopMic(); };
+  ws.onclose = ev => { feed("disconnected (" + ev.code + ")", "muted"); $("start").disabled = false; $("stop").disabled = true; stopMic(); };
 };
 $("stop").onclick = () => { if (ws) ws.close(); };
 $("rawBtn").onclick = () => {
