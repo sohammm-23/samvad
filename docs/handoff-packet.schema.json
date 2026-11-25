@@ -1,0 +1,52 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/sohammm-23/samvad/docs/handoff-packet.schema.json",
+  "title": "Samvad Handoff Packet",
+  "description": "Structured context bundle broadcast to a human agent console when a voice-AI call escalates. Designed so a human can triage and open the call in ~10 seconds without replaying it.",
+  "type": "object",
+  "required": ["trigger", "confidence", "intent", "transcript", "summary", "transfer_mode"],
+  "additionalProperties": false,
+  "properties": {
+    "trigger": {
+      "type": "string",
+      "enum": ["explicit_ask", "frustration", "low_confidence"],
+      "description": "Why the escalation fired. explicit_ask outranks everything: a caller demanding a human is never argued with."
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The agent's (or sentinel's) confidence at fire time. 0 for explicit_ask."
+    },
+    "intent": {
+      "type": "string",
+      "description": "Detected caller intent (refund, order, emi, kyc, cancel, ... or 'general')."
+    },
+    "transcript": {
+      "type": "array",
+      "description": "Full conversation so far, in order. Includes [human agent]-tagged turns after a takeover.",
+      "items": {
+        "type": "object",
+        "required": ["role", "content"],
+        "properties": {
+          "role": { "type": "string", "enum": ["user", "assistant"] },
+          "content": { "type": "string" }
+        }
+      }
+    },
+    "emotion_timeline": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Per-turn caller emotion labels (v1: empty — prosody-based emotion tagging is a backlog item)."
+    },
+    "summary": {
+      "type": "string",
+      "description": "Short context paragraph for the human. v1: heuristic (intent + last 2 user turns). LLM-written summary is a backlog item."
+    },
+    "transfer_mode": {
+      "type": "string",
+      "enum": ["warm", "cold"],
+      "description": "warm = caller held in-loop with context delivered; cold = queued callback. Samvad v1 always transfers warm."
+    }
+  }
+}

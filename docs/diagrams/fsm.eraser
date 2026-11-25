@@ -1,0 +1,15 @@
+// Turn-taking FSM — open at app.eraser.io (paste or import)
+title Samvad Turn-Taking FSM
+
+idle [icon: circle, color: grey]
+user_speaking [icon: mic, color: green]
+thinking [icon: brain, color: blue]
+agent_speaking [icon: volume-2, color: amber]
+
+idle > user_speaking: speech_onset
+user_speaking > thinking: speech_end (700ms)
+thinking > agent_speaking: tts_start
+thinking > user_speaking: speech_onset (user cuts in)
+agent_speaking > user_speaking: barge_in (3 active frames)
+agent_speaking > idle: tts_done
+user_speaking > idle: reset (nothing said)

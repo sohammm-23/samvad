@@ -1,0 +1,37 @@
+// Samvad architecture — open at app.eraser.io (paste or import)
+title Samvad Architecture
+
+Browser [icon: monitor, color: blue] {
+  Mic [icon: microphone]
+  Playback [icon: volume-2]
+  DeskPopup [icon: users, color: amber]
+}
+Server [icon: server, color: blue] {
+  SessionLoop [icon: terminal]
+  FSM [icon: git-branch, color: green]
+  BargeIn [icon: zap, color: red]
+  Backchannel [icon: message-circle, color: violet]
+  Sentinel [icon: alert-triangle, color: red]
+  VAD [icon: activity]
+}
+Models [icon: cpu, color: grey] {
+  Whisper [icon: headphones]
+  GroqLLM [icon: brain]
+  EdgeTTS [icon: speaker]
+}
+EventLog [icon: database, shape: cylinder]
+Report [icon: bar-chart-2]
+
+Mic > VAD: 16k PCM frames
+VAD > FSM: frame activity
+FSM > BargeIn: agent_speaking frames
+FSM > Backchannel: user pauses
+FSM > Sentinel: transcript turns
+BargeIn > Whisper: interrupted utterance
+SessionLoop > Whisper: utterance WAV
+SessionLoop > GroqLLM: history
+SessionLoop > EdgeTTS: reply text
+EdgeTTS > Playback: mp3 chunks (cancel-able)
+DeskPopup > SessionLoop: accept / agent_say / return_to_ai
+SessionLoop > EventLog: every hop (ts)
+EventLog > Report: p50 / p95 / takeover stats

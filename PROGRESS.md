@@ -10,9 +10,9 @@
 ## Overall
 
 ```
-[████████████████████████████░░░░░░░░░░░░]  70%
+[████████████████████████████████████░░░░]  85%
 ```
-*Code + tests + security complete. Remaining 30% = live-audio runs with real API keys + README/diagrams/demo video.*
+*Docs, diagrams, schema, and design system complete. Remaining 15% = UI redesign (awaiting direction choice) + live-audio runs with real API keys + demo video.*
 
 | Milestone | Progress | Status |
 |---|---|---|
@@ -22,7 +22,7 @@
 | M3 Escalation & takeover loop | `████████░░ 80%` | ✅ code+tests · ⏳ live-audio pending |
 | M4 Security hardening | `██████████ 100%` | ✅ done, tested |
 | M5 Metrics & reporting | `█████████░ 90%` | ✅ code done · ⏳ real numbers pending |
-| M6 Presentation (README, diagrams, video) | `░░░░░░░░░░ 0%` | ⬜ next session |
+| M6 Presentation (README, diagrams, video) | `███████░░░ 70%` | 🔶 UI redesign awaiting direction choice |
 
 ---
 
@@ -82,10 +82,14 @@
 - [x] `scripts/report.py` — prints the README numbers from any session JSONL
 - [ ] **Real numbers** — populate after live-audio sessions (M1 live run)
 
-## M6 — Presentation ⬜ (next session)
+## M6 — Presentation 🔶 (docs done · UI direction pending)
 
-- [ ] README: diagram → numbers table → GIF → code (Eraser.io architecture + FSM diagrams)
-- [ ] `docs/handoff-packet.schema.json` — versioned JSON Schema (adoptable artifact)
+- [x] README: problem → architecture (mermaid) → components → metrics → security → quickstart
+- [x] Mermaid diagrams render natively on GitHub (architecture + FSM + takeover sequence)
+- [x] `docs/diagrams/*.eraser` — polished Eraser.io versions for blog/social use
+- [x] `docs/handoff-packet.schema.json` — versioned JSON Schema (adoptable artifact)
+- [x] `docs/DESIGN.md` — "Midnight Console" design system v1 (color = who is speaking)
+- [ ] **UI redesign** — ⏸ paused: showing design alternatives before touching `web/index.html`
 - [ ] Record 60s demo video (interrupt + "arre ruk ruk" + escalation + desk takeover)
 - [ ] LinkedIn post (diagram + 3 learnings + 1 number)
 
@@ -114,4 +118,5 @@
 | Date | Work | Outcome |
 |---|---|---|
 | 2026-11-25 | Full v1 build: scaffold, core logic, takeover loop, security, 36 tests | ✅ all green · server boots · `pytest 36/36` |
-| next | Live run with GROQ_API_KEY → real metrics; README/diagrams/video | ⬜ |
+| 2026-11-25 (2) | Docs batch: README + mermaid diagrams + eraser files + handoff JSON Schema + DESIGN.md v1 | ✅ committed · UI redesign paused for direction choice |
+| next | UI redesign (chosen direction) · live run with GROQ_API_KEY → real metrics · demo video | ⬜ |
