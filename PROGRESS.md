@@ -1,0 +1,117 @@
+# SAMVAD — Build Progress
+
+**Last updated:** 2026-11-25 · maintained by the agent, updated after every work session
+
+> **v1 scope (3-day sprint):** working voice pipeline · two-stage barge-in (acoustic stop + transcript-aware recovery) · backchannel engine (Hinglish/English banks) · escalation sentinel + handoff packet · **human agent takeover loop (desk popup)** · metrics from JSONL events · security hardening · tests.
+> **Backlog (post-sprint):** Silero VAD, prosody-based clause detection, LLM fallback for interrupt classification, 30-scenario eval corpus, LLM-written handoff summaries, live Next.js dashboard, Bolna OSS PR (Exotel/Vonage telephony provider).
+
+---
+
+## Overall
+
+```
+[████████████████████████████░░░░░░░░░░░░]  70%
+```
+*Code + tests + security complete. Remaining 30% = live-audio runs with real API keys + README/diagrams/demo video.*
+
+| Milestone | Progress | Status |
+|---|---|---|
+| M0 Environment & scaffold | `██████████ 100%` | ✅ done |
+| M1 Voice pipeline skeleton | `██████████ 100%` | ✅ code done · ⏳ live run pending key |
+| M2 Dynamics (FSM, barge-in, backchannel) | `████████░░ 80%` | ✅ code+tests · ⏳ live-audio tuning pending |
+| M3 Escalation & takeover loop | `████████░░ 80%` | ✅ code+tests · ⏳ live-audio pending |
+| M4 Security hardening | `██████████ 100%` | ✅ done, tested |
+| M5 Metrics & reporting | `█████████░ 90%` | ✅ code done · ⏳ real numbers pending |
+| M6 Presentation (README, diagrams, video) | `░░░░░░░░░░ 0%` | ⬜ next session |
+
+---
+
+## M0 — Environment & scaffold ✅
+
+- [x] Project repo at `~/Desktop/samvad`, git-initialized
+- [x] Python 3.12 venv via `uv` (Homebrew 3.15 has broken `pyexpat`/`ensurepip` — avoided)
+- [x] Deps: fastapi, uvicorn[standard], websockets, httpx, edge-tts, pytest (+py-spy for debugging)
+- [x] Repo layout: `server/` (12 modules) · `web/` (caller UI with in-page desk popup) · `tests/` (7 files) · `scripts/report.py`
+- [x] `.env.example`, `.gitignore` (never commits `.env`, `logs/`)
+
+## M1 — Voice pipeline skeleton ✅ (code)
+
+- [x] `server/main.py` — FastAPI app, caller WS `/ws`, desk WS `/console`, static serving
+- [x] `web/index.html` — mic capture (16k mono PCM, echo-cancellation on), 100ms frames over WS, audio playback queue, live state/transcript/feed
+- [x] `server/asr.py` — Groq `whisper-large-v3-turbo` (better on code-mixed Hinglish), PCM→WAV wrapper
+- [x] `server/llm.py` — Groq chat, Hinglish-mirroring system prompt, ≤2 short sentences, history cap
+- [x] `server/tts.py` — edge-tts streaming (cancel-able mid-word), voice `en-IN-PrabhatNeural`
+- [x] `server/vad.py` — energy VAD with hysteresis + adaptive noise floor (Silero = backlog), `pcm_to_wav`
+- [x] JSONL event logging wired into every hop (`speech_onset`, `transcript_final`, `turn_latency`, …)
+- [ ] **LIVE RUN** — needs `GROQ_API_KEY` in `.env`; then real latency numbers replace estimates
+
+## M2 — Dynamics ✅ (code + tests)
+
+- [x] `server/fsm.py` — turn-taking FSM: `idle → user_speaking → thinking → agent_speaking`; interrupt paths from `agent_speaking` and `thinking`
+- [x] **Two-stage barge-in** `server/barge_in.py`
+  - [x] Stage 1 (acoustic, ~300ms): 3 consecutive active frames → kill TTS mid-word, measured stop latency
+  - [x] Stage 2 (transcript-aware): classify interrupted utterance → `hard_stop` / `noise` (resume remainder via `estimate_remaining`) / `redirect` (new turn)
+  - [x] Hinglish keyword files (`arre`, `ruk`, `sunno`… in `server/lexicons.py`)
+- [x] **Backchannel engine** `server/backchannel.py` — fires on 400ms mid-utterance pauses only, budget 2/utterance, no consecutive repeats, ≥8 spoken frames required
+- [x] **Hinglish tuning** — language detection from Latin-script Hindi markers; separate sound banks (`SOUNDS_HI`: acha/haan/theek hai… vs `SOUNDS_EN`); prompt-level language mirroring from turn 1
+
+## M3 — Escalation & takeover loop ✅ (code + tests)
+
+- [x] `server/escalation.py` — EscalationSentinel (priority: explicit ask > frustration > low confidence), Hinglish frustration lexicon (`bakwas`, `pagal hogaye`, `sunai nahi de raha`…), intent detection, HandoffPacket (trigger, confidence, intent, transcript, summary, `transfer_mode: warm`)
+- [x] **Takeover loop** (the packet is consumable, not decorative):
+  - [x] Escalation → packet broadcast to desk + held in `PENDING`
+  - [x] Desk popup (same tab, "Agent desk" button) reviews formatted packet + suggested opening line
+  - [x] `accept` → AI paused (`human_mode`), caller told; caller speech forwarded to desk live
+  - [x] Desk types reply → spoken to caller via TTS, marked `[human agent]` in AI history
+  - [x] `return_to_ai` → AI resumes with full context; disconnects handled (`caller_left`, `human_left`)
+  - [x] Server-side validation: only escalated sessions accepted, only attached desk can speak
+- [x] Caller page shows console-style handoff card + "view raw packet" toggle
+
+## M4 — Security hardening ✅ (tested)
+
+- [x] **Secrets**: API keys read once server-side; `safe_summary()` exposes presence flags only; `repr()` scrubbed; no config/env/admin endpoints exist (test-enforced); `.env` outside `web/`, gitignored
+- [x] **Auth**: per-run random WS token (`secrets.token_urlsafe`), `compare_digest` check, env-pinnable for tests
+- [x] **Abuse limits**: 64KB frame cap, 90s utterance buffer cap, 300-msg/2s rate limiter per connection, malformed-JSON counter → close
+- [x] **Errors**: client payloads are generic; no stack traces, no internals
+- [x] Server binds `127.0.0.1` by default
+- [x] Known v1 limitation (documented): local demo over plain HTTP/WS; production needs TLS + persistent identity
+
+## M5 — Metrics & reporting ✅ (code)
+
+- [x] `server/metrics.py` — p50/p95 percentiles; `barge_in` latency, `turn_latency`, backchannel counts/distinct, handoff triggers, takeover stats (accepted, wait p50, human turns, handbacks)
+- [x] `scripts/report.py` — prints the README numbers from any session JSONL
+- [ ] **Real numbers** — populate after live-audio sessions (M1 live run)
+
+## M6 — Presentation ⬜ (next session)
+
+- [ ] README: diagram → numbers table → GIF → code (Eraser.io architecture + FSM diagrams)
+- [ ] `docs/handoff-packet.schema.json` — versioned JSON Schema (adoptable artifact)
+- [ ] Record 60s demo video (interrupt + "arre ruk ruk" + escalation + desk takeover)
+- [ ] LinkedIn post (diagram + 3 learnings + 1 number)
+
+---
+
+## Test results (actual run — `pytest tests/ -q`)
+
+```
+36 passed in 1.22s
+```
+
+| Suite | Tests | What it proves |
+|---|---|---|
+| test_fsm | 5 | state machine full cycle, barge-in, invalid events ignored |
+| test_barge_in | 6 | 3-frame trigger, reset on noise, hard_stop/noise/redirect classification, resume estimation |
+| test_backchannel | 6 | pause firing, short-utterance guard, budget 2, no repeats, Hinglish detection |
+| test_escalation | 7 | trigger priority, Hinglish frustration, packet structure, intent detection |
+| test_metrics | 4 | percentile math, JSONL integrity, README-number aggregation |
+| test_security | 4 | secrets never leak, rate limiter trips+recovers, no admin/env/config routes |
+| test_integration | 4 | **full takeover saga over real websockets**: talk → barge-in → redirect → noise-resume → escalation → desk accept → human speaks → handback; plus auth/validation denials |
+
+**Integration-test note (worth keeping in the README):** the saga caught a real concurrency bug — the desk operates the caller's session cross-thread, so every caller-session mutation (sends, TTS streaming) is now marshalled onto the caller session's own event loop. That's the kind of bug that only shows up in a live takeover flow.
+
+## Session log
+
+| Date | Work | Outcome |
+|---|---|---|
+| 2026-11-25 | Full v1 build: scaffold, core logic, takeover loop, security, 36 tests | ✅ all green · server boots · `pytest 36/36` |
+| next | Live run with GROQ_API_KEY → real metrics; README/diagrams/video | ⬜ |

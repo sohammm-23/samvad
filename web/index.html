@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Samvad — caller</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; background:#0f1115; color:#e6e6e6; margin:0; padding:24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color:#8b93a1; font-size: 13px; margin-bottom: 18px; }
+  .row { display:flex; gap:12px; align-items:center; margin-bottom:14px; flex-wrap:wrap; }
+  button { background:#2563eb; color:#fff; border:0; padding:10px 18px; border-radius:8px; font-size:14px; cursor:pointer; }
+  button.stop { background:#dc2626; }
+  button.desk { background:#d97706; }
+  button:disabled { background:#374151; cursor:default; }
+  #state { font-family: ui-monospace, monospace; background:#1c2130; padding:6px 12px; border-radius:6px; font-size:13px; }
+  #state.agent_speaking { color:#f59e0b; }
+  #state.user_speaking { color:#10b981; }
+  .flash { color:#ef4444; font-weight:600; height:20px; font-size:13px; }
+  .grid { display:flex; gap:16px; }
+  .col { flex:1; background:#161a23; border-radius:10px; padding:14px; min-height:300px; }
+  .col h2 { font-size:13px; text-transform:uppercase; letter-spacing:.08em; color:#8b93a1; margin:0 0 10px; }
+  .line { font-size:13px; padding:4px 0; border-bottom:1px solid #222836; }
+  .you { color:#93c5fd; } .agent { color:#e6e6e6; } .bc { color:#a78bfa; font-style:italic; }
+  .stopmark { color:#ef4444; font-weight:600; }
+  .badge { display:inline-block; background:#dc2626; color:#fff; font-size:10px; font-weight:700; padding:1px 7px; border-radius:10px; }
+  /* handoff console card (caller view) */
+  #hoCard { border:1px solid #7f1d1d; border-radius:8px; padding:12px; background:#1a0f10; }
+  .ho-badge { display:inline-block; background:#dc2626; color:#fff; font-size:11px; font-weight:700; padding:2px 8px; border-radius:10px; letter-spacing:.05em; }
+  .ho-meta { color:#9ca3af; font-size:12px; margin:8px 0; }
+  .ho-sec { font-size:11px; color:#8b93a1; text-transform:uppercase; letter-spacing:.08em; margin:10px 0 3px; }
+  .ho-val { font-size:13px; color:#e5e7eb; }
+  #hoStatus { margin-top:10px; font-size:13px; color:#fbbf24; }
+  #rawBtn { background:#374151; font-size:11px; padding:4px 10px; margin-top:10px; }
+  #raw { display:none; white-space:pre-wrap; font-family: ui-monospace, monospace; font-size:10.5px; color:#9ca3af; margin-top:8px; }
+  .hidden { display:none; }
+  #noho { color:#4b5563; font-size:12px; }
+  /* ---- agent desk modal ---- */
+  .backdrop { position:fixed; inset:0; background:rgba(0,0,0,.65); display:none; align-items:flex-start; justify-content:center; z-index:50; }
+  .backdrop.open { display:flex; }
+  .modal { background:#141926; border:1px solid #334155; border-radius:12px; width:min(860px, 92vw); margin-top:6vh; padding:18px; box-shadow:0 20px 60px rgba(0,0,0,.6); }
+  .mhead { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }
+  .mhead h2 { margin:0; font-size:16px; }
+  .mhead button { background:#374151; padding:6px 12px; }
+  .mcols { display:flex; gap:14px; }
+  .mcol { flex:1; background:#0f1420; border-radius:8px; padding:12px; min-height:260px; }
+  .mcol h3 { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:#8b93a1; margin:0 0 8px; }
+  #deskLog { font-size:13px; max-height:240px; overflow:auto; }
+  .muted { color:#4b5563; }
+  #deskSay { flex:1; box-sizing:border-box; background:#0f1115; color:#e6e6e6; border:1px solid #374151; border-radius:8px; padding:9px 10px; font-size:13px; }
+  #deskStatus { color:#fbbf24; font-size:12px; margin-top:8px; min-height:16px; }
+</style>
+</head>
+<body>
+  <h1>Samvad</h1>
+  <div class="sub">speak after Start · interrupt mid-sentence · “acha acha” = noise · “bakwas mat karo” = escalation</div>
+  <div class="row">
+    <button id="start">Start</button>
+    <button id="stop" class="stop" disabled>Stop</button>
+    <div id="state">idle</div>
+    <div id="flash" class="flash"></div>
+    <button id="deskBtn" class="desk">Agent desk <span id="deskBadge" class="badge hidden">1</span></button>
+  </div>
+  <div class="grid">
+    <div class="col"><h2>Transcript</h2><div id="tl"></div></div>
+    <div class="col"><h2>Dynamics feed</h2><div id="feed"></div></div>
+    <div class="col"><h2>Human handoff</h2>
+      <div id="noho">no escalation yet</div>
+      <div id="hoCard" class="hidden">
+        <span class="ho-badge">ESCALATION · WARM</span>
+        <div class="ho-meta">trigger <b id="hoTrigger"></b> · intent <b id="hoIntent"></b> · confidence <b id="hoConf"></b></div>
+        <div class="ho-sec">Why the call is here</div>
+        <div class="ho-val" id="hoWhy"></div>
+        <div class="ho-sec">AI status</div>
+        <div class="ho-val" id="hoStatus">notifying available agents…</div>
+        <button id="rawBtn">view raw packet</button>
+        <pre id="raw"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== agent desk popup (same tab) ===== -->
+  <div id="deskBackdrop" class="backdrop">
+    <div class="modal">
+      <div class="mhead"><h2>Agent desk</h2><button id="deskClose">close</button></div>
+      <div class="mcols">
+        <div class="mcol">
+          <h3>Incoming escalation</h3>
+          <div id="deskIncoming" class="muted" style="font-size:12px">waiting for escalations…</div>
+          <div id="deskCard" class="hidden">
+            <span class="badge">ESCALATION · WARM TRANSFER</span>
+            <div class="ho-meta">trigger <b id="pkTrigger"></b> · intent <b id="pkIntent"></b> · conf <b id="pkConf"></b></div>
+            <div class="ho-sec">Why the call is here</div><div class="ho-val" id="pkWhy"></div>
+            <div class="ho-sec">Transcript so far</div><div class="ho-val" id="pkTranscript" style="font-size:12px;color:#cbd5e1"></div>
+            <div class="ho-sec">Suggested opening line</div>
+            <input id="deskFirst" style="width:100%;box-sizing:border-box;background:#0f1115;color:#e6e6e6;border:1px solid #374151;border-radius:8px;padding:8px 10px;font-size:13px">
+            <div class="row" style="margin-top:10px">
+              <button class="desk" id="deskAccept">Accept call</button>
+            </div>
+          </div>
+        </div>
+        <div class="mcol">
+          <h3>Live call</h3>
+          <div id="deskLog"><div class="line muted">no active call</div></div>
+          <div style="display:flex;gap:8px;margin-top:10px">
+            <input id="deskSay" placeholder="type what the caller should hear…">
+            <button id="deskSend" disabled>Speak</button>
+          </div>
+          <button class="stop" id="deskBack" disabled style="margin-top:8px">Return to AI</button>
+        </div>
+      </div>
+      <div id="deskStatus"></div>
+    </div>
+  </div>
+
+<script>
+const token = new URLSearchParams(location.search).get("token") || "";
+let ws = null, ctx = null, processor = null, stream = null;
+let deskWs = null, deskSid = null;
+const $ = id => document.getElementById(id);
+
+function addLine(cls, text) {
+  const d = document.createElement("div");
+  d.className = "line " + cls; d.textContent = text;
+  $("tl").prepend(d);
+}
+function feed(text, cls) {
+  const d = document.createElement("div");
+  d.className = "line " + (cls || ""); d.textContent = text;
+  $("feed").prepend(d);
+}
+
+const queue = []; let playing = false;
+function playAudio(b64) {
+  const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  queue.push(URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" })));
+  pump();
+}
+function pump() {
+  if (playing || !queue.length) return;
+  playing = true;
+  const a = new Audio(queue.shift());
+  a.onended = () => { playing = false; pump(); };
+  a.play();
+}
+
+async function startMic() {
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+  });
+  ctx = new AudioContext({ sampleRate: 16000 });
+  const src = ctx.createMediaStreamSource(stream);
+  processor = ctx.createScriptProcessor(1600, 1, 1);
+  processor.onaudioprocess = e => {
+    if (!ws || ws.readyState !== 1) return;
+    let f = e.inputBuffer.getChannelData(0);
+    if (ctx.sampleRate !== 16000) {
+      const ratio = Math.round(ctx.sampleRate / 16000);
+      const out = new Float32Array(Math.ceil(f.length / ratio));
+      for (let i = 0; i < out.length; i++) {
+        let s = 0; for (let j = 0; j < ratio; j++) s += f[i * ratio + j] || 0;
+        out[i] = s / ratio;
+      }
+      f = out;
+    }
+    const pcm = new Int16Array(f.length);
+    for (let i = 0; i < f.length; i++) {
+      const v = Math.max(-1, Math.min(1, f[i]));
+      pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+    }
+    ws.send(pcm.buffer);
+  };
+  src.connect(processor);
+  processor.connect(ctx.destination);
+}
+function stopMic() {
+  if (processor) { processor.disconnect(); processor = null; }
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  if (ctx) { ctx.close(); ctx = null; }
+}
+
+/* ================= caller websocket ================= */
+$("start").onclick = async () => {
+  $("start").disabled = true; $("stop").disabled = false; $("flash").textContent = "";
+  ws = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token)}`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = startMic;
+  ws.onmessage = ev => {
+    if (typeof ev.data !== "string") return;
+    const m = JSON.parse(ev.data);
+    if (m.type === "status") {
+      $("state").textContent = m.state; $("state").className = m.state;
+    } else if (m.type === "transcript" && m.text) {
+      addLine("you", "You: " + m.text);
+    } else if (m.type === "backchannel") {
+      feed("bc: \u201c" + m.sound + "\u201d", "bc");
+    } else if (m.type === "audio") {
+      playAudio(m.data);
+    } else if (m.type === "agent_stopped") {
+      feed(`stopped mid-word in ${m.latency_ms}ms`, "stopmark");
+      $("flash").textContent = "interrupted — " + m.latency_ms + "ms";
+      setTimeout(() => $("flash").textContent = "", 2500);
+    } else if (m.type === "agent_said") {
+      addLine("agent", "Human agent: " + m.text);
+    } else if (m.type === "handoff") {
+      $("noho").classList.add("hidden"); $("hoCard").classList.remove("hidden");
+      $("hoTrigger").textContent = m.packet.trigger;
+      $("hoIntent").textContent = m.packet.intent;
+      $("hoConf").textContent = m.packet.confidence;
+      $("hoWhy").textContent = m.packet.summary;
+      $("raw").textContent = JSON.stringify(m.packet, null, 2);
+      $("hoStatus").textContent = "notifying available agents… (open the Agent desk ↑)";
+      feed("escalation: " + m.packet.trigger, "stopmark");
+    } else if (m.type === "human_connected") {
+      $("hoStatus").textContent = "Human agent connected — speak normally; the AI is paused.";
+    } else if (m.type === "ai_resumed") {
+      $("hoStatus").textContent = "Returned to the AI agent.";
+    } else if (m.type === "human_left") {
+      $("hoStatus").textContent = "Human agent left — AI resumed.";
+    } else if (m.type === "error") {
+      feed("error: " + m.message, "stopmark");
+    }
+  };
+  ws.onclose = ev => { feed("disconnected (" + ev.code + ")"); $("start").disabled = false; $("stop").disabled = true; stopMic(); };
+};
+$("stop").onclick = () => { if (ws) ws.close(); };
+$("rawBtn").onclick = () => {
+  const r = $("raw"); r.style.display = r.style.display === "block" ? "none" : "block";
+};
+
+/* ================= agent desk popup ================= */
+function dline(cls, text) {
+  const log = $("deskLog");
+  const empty = log.querySelector(".line");
+  if (empty && empty.textContent === "no active call") log.innerHTML = "";
+  const d = document.createElement("div");
+  d.className = "line " + (cls || ""); d.textContent = text;
+  log.prepend(d);
+}
+function resetDesk() {
+  deskSid = null;
+  $("deskAccept").disabled = false; $("deskSend").disabled = true; $("deskBack").disabled = true;
+  $("deskCard").classList.add("hidden");
+  $("deskIncoming").classList.remove("hidden");
+  $("deskIncoming").textContent = "waiting for escalations…";
+  $("deskLog").innerHTML = '<div class="line muted">no active call</div>';
+  $("deskStatus").textContent = "";
+}
+function showPacket(p, s) {
+  deskSid = s;
+  $("deskIncoming").classList.add("hidden");
+  $("deskCard").classList.remove("hidden");
+  $("pkTrigger").textContent = p.trigger;
+  $("pkIntent").textContent = p.intent;
+  $("pkConf").textContent = p.confidence;
+  $("pkWhy").textContent = p.summary;
+  $("pkTranscript").textContent = (p.transcript || [])
+    .map(t => (t.role === "user" ? "Caller: " : "AI: ") + (t.content || t.text || "")).join("\n") || "—";
+  $("deskFirst").value = "Namaste, main human agent baat kar raha hoon. Bataiye kya issue hai?";
+  $("deskStatus").textContent = "escalation waiting — review the packet and accept";
+}
+function connectDesk() {
+  if (deskWs && deskWs.readyState <= 1) return;
+  deskWs = new WebSocket(`ws://${location.host}/console?token=${encodeURIComponent(token)}`);
+  deskWs.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.type === "incoming") {
+      showPacket(m.packet, m.sid);
+      $("deskBadge").classList.remove("hidden");
+    } else if (m.type === "accepted") {
+      $("deskAccept").disabled = true; $("deskSend").disabled = false; $("deskBack").disabled = false;
+      $("deskBadge").classList.add("hidden");
+      $("deskStatus").textContent = `connected (waited ${m.wait_ms}ms) — caller's AI is paused`;
+      dline("", "— call accepted —");
+    } else if (m.type === "caller_transcript") {
+      dline("you", "Caller: " + m.text);
+    } else if (m.type === "said") {
+      $("deskSay").value = "";
+    } else if (m.type === "caller_left") {
+      dline("", "— caller disconnected —"); resetDesk();
+    } else if (m.type === "released") {
+      dline("", "— returned to AI —"); resetDesk();
+    } else if (m.type === "error") {
+      $("deskStatus").textContent = "error: " + m.message;
+    }
+  };
+  deskWs.onclose = () => { $("deskStatus").textContent = "desk disconnected"; resetDesk(); };
+}
+$("deskBtn").onclick = () => { $("deskBackdrop").classList.add("open"); connectDesk(); };
+$("deskClose").onclick = () => $("deskBackdrop").classList.remove("open");
+$("deskAccept").onclick = () => deskWs.send(JSON.stringify({ type: "accept", sid: deskSid }));
+$("deskSend").onclick = () => {
+  const t = $("deskSay").value.trim();
+  if (t) { deskWs.send(JSON.stringify({ type: "agent_say", text: t })); dline("me", "You (spoken): " + t); }
+};
+$("deskSay").addEventListener("keydown", e => { if (e.key === "Enter") $("deskSend").click(); });
+$("deskBack").onclick = () => deskWs.send(JSON.stringify({ type: "return_to_ai" }));
+</script>
+</body>
+</html>
