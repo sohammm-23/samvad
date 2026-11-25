@@ -21,10 +21,10 @@ ESCALATION_ASK_WORDS = {
     "manager", "supervisor", "customercare", "representative",
     "connecthuman", "bologuman",
 }
-INTENT_WORDS = {
-    "refund", "order", "emi", "kyc", "payment", "cancel", "delivery",
-    "return", "installation", "loan", "insurance", "recharge",
-}
+INTENT_WORDS = (  # tuple, priority order: action words outrank object words
+    "cancel", "refund", "return", "kyc", "emi", "payment", "loan",
+    "insurance", "recharge", "installation", "delivery", "order",
+)
 # Latin-script Hindi markers used to detect code-mixed turns
 HINGLISH_MARKERS = {
     "hai", "nahi", "nahin", "kya", "kar", "karo", "karna", "mujhe", "aap",

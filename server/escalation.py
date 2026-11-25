@@ -9,9 +9,11 @@ from .lexicons import ESCALATION_ASK_WORDS, FRUSTRATION_WORDS, INTENT_WORDS
 
 
 def detect_intent(text: str) -> str:
-    toks = set(text.lower().replace("?", " ").split())
+    """Deterministic: first match wins in INTENT_WORDS priority order —
+    never depend on set iteration order."""
+    toks = set(text.lower().replace("?", " ").replace(".", " ").replace(",", " ").split())
     for intent in INTENT_WORDS:
-        if intent in toks or any(intent in t for t in toks):
+        if intent in toks:
             return intent
     return "general"
 
