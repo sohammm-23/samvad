@@ -230,14 +230,27 @@ function pump() {
 }
 
 async function startMic() {
-  stream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-  });
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    });
+  } catch (e) {
+    const name = e && e.name;
+    const msg =
+      name === "NotAllowedError" ? "microphone permission denied — allow mic access, or open this URL in Chrome/Safari" :
+      name === "NotFoundError" ? "no microphone found on this device" :
+      name === "NotReadableError" ? "microphone is in use by another app" :
+      "mic error: " + (name || e);
+    feed(msg, "stopmark");
+    $("flash").textContent = "mic blocked";
+    $("start").disabled = false; $("stop").disabled = true;
+    return;
+  }
   ctx = new AudioContext({ sampleRate: 16000 });
   const src = ctx.createMediaStreamSource(stream);
   processor = ctx.createScriptProcessor(1600, 1, 1);
   processor.onaudioprocess = e => {
-    if (!ws || ws.readyState !== 1) return;
+    if (!ws || ws.readyState !== 1 || !processor) return;
     let f = e.inputBuffer.getChannelData(0);
     if (ctx.sampleRate !== 16000) {
       const ratio = Math.round(ctx.sampleRate / 16000);
@@ -253,10 +266,11 @@ async function startMic() {
       const v = Math.max(-1, Math.min(1, f[i]));
       pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
     }
-    ws.send(pcm.buffer);
+    try { ws.send(pcm.buffer); } catch (err) { /* socket closing; onclose handles UI */ }
   };
   src.connect(processor);
   processor.connect(ctx.destination);
+  feed("mic live · 16k mono · 100ms frames", "muted");
 }
 function stopMic() {
   if (processor) { processor.disconnect(); processor = null; }
@@ -269,7 +283,13 @@ $("start").onclick = async () => {
   $("start").disabled = true; $("stop").disabled = false; $("flash").textContent = "";
   ws = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token)}`);
   ws.binaryType = "arraybuffer";
-  ws.onopen = startMic;
+  $("flash").textContent = "connecting…";
+  ws.onopen = () => {
+    $("flash").textContent = "";
+    feed("connected — speak now", "muted");
+    startMic();
+  };
+  ws.onerror = () => feed("socket error", "stopmark");
   ws.onmessage = ev => {
     if (typeof ev.data !== "string") return;
     const m = JSON.parse(ev.data);
