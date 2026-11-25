@@ -246,31 +246,47 @@ async function startMic() {
     $("start").disabled = false; $("stop").disabled = true;
     return;
   }
-  ctx = new AudioContext({ sampleRate: 16000 });
-  const src = ctx.createMediaStreamSource(stream);
-  processor = ctx.createScriptProcessor(1600, 1, 1);
-  processor.onaudioprocess = e => {
-    if (!ws || ws.readyState !== 1 || !processor) return;
-    let f = e.inputBuffer.getChannelData(0);
-    if (ctx.sampleRate !== 16000) {
-      const ratio = Math.round(ctx.sampleRate / 16000);
-      const out = new Float32Array(Math.ceil(f.length / ratio));
-      for (let i = 0; i < out.length; i++) {
-        let s = 0; for (let j = 0; j < ratio; j++) s += f[i * ratio + j] || 0;
-        out[i] = s / ratio;
+  try {
+    try {
+      ctx = new AudioContext({ sampleRate: 16000 });
+    } catch (e1) {
+      ctx = new AudioContext(); // older Safari: no options support
+    }
+    const src = ctx.createMediaStreamSource(stream);
+    processor = ctx.createScriptProcessor(2048, 1, 1); // spec: power of two
+    processor.onaudioprocess = e => {
+      if (!ws || ws.readyState !== 1 || !processor) return;
+      let f = e.inputBuffer.getChannelData(0);
+      if (ctx.sampleRate !== 16000) {
+        // linear-interpolation resample from the device rate (44.1k/48k) to 16k
+        const ratio = ctx.sampleRate / 16000;
+        const outLen = Math.floor(f.length / ratio);
+        const out = new Float32Array(outLen);
+        for (let i = 0; i < outLen; i++) {
+          const pos = i * ratio;
+          const i0 = Math.floor(pos);
+          const i1 = Math.min(i0 + 1, f.length - 1);
+          const t = pos - i0;
+          out[i] = f[i0] * (1 - t) + f[i1] * t;
+        }
+        f = out;
       }
-      f = out;
-    }
-    const pcm = new Int16Array(f.length);
-    for (let i = 0; i < f.length; i++) {
-      const v = Math.max(-1, Math.min(1, f[i]));
-      pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
-    }
-    try { ws.send(pcm.buffer); } catch (err) { /* socket closing; onclose handles UI */ }
-  };
-  src.connect(processor);
-  processor.connect(ctx.destination);
-  feed("mic live · 16k mono · 100ms frames", "muted");
+      const pcm = new Int16Array(f.length);
+      for (let i = 0; i < f.length; i++) {
+        const v = Math.max(-1, Math.min(1, f[i]));
+        pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+      }
+      try { ws.send(pcm.buffer); } catch (err) { /* socket closing; onclose handles UI */ }
+    };
+    src.connect(processor);
+    processor.connect(ctx.destination);
+  } catch (e2) {
+    feed("audio init failed: " + (e2.name || e2) + " — try Chrome", "stopmark");
+    $("flash").textContent = "mic blocked";
+    $("start").disabled = false; $("stop").disabled = true;
+    return;
+  }
+  feed("mic live · 16k mono · 128ms frames", "muted");
 }
 function stopMic() {
   if (processor) { processor.disconnect(); processor = null; }
