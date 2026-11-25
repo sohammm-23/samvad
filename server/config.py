@@ -34,9 +34,9 @@ class Settings:
         self.groq_api_key = _get("GROQ_API_KEY")
         self.host = _get("SAMVAD_HOST", "127.0.0.1")
         self.port = int(_get("SAMVAD_PORT", "8000"))
-        self.asr_model = _get("SAMVAD_ASR_MODEL", "whisper-large-v3-turbo")
+        self.asr_model = _get("SAMVAD_ASR_MODEL", "whisper-large-v3")
         self.llm_model = _get("SAMVAD_LLM_MODEL", "openai/gpt-oss-20b")
-        self.tts_voice = _get("SAMVAD_TTS_VOICE", "en-IN-PrabhatNeural")
+        self.tts_voice = _get("SAMVAD_TTS_VOICE", "hi-IN-MadhurNeural")
         self.sample_rate = 16000
 
     @property

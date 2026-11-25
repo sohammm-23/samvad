@@ -1,11 +1,14 @@
 """Full end-to-end integration test over real websockets with fake
 ASR/LLM/TTS. Exercises the entire saga:
 
-  talk -> barge-in -> redirect turn -> barge-in -> noise-resume ->
+  talk -> barge-in during synthesis -> redirect turn -> noise-resume ->
   escalation -> handoff packet -> desk accept -> human takeover ->
   human spoken turn -> handback to AI
 
-No network, no API keys: server modules are monkeypatched.
+Timing note: TTS is delivered as ONE audio blob when synthesis completes,
+so a barge-in is triggered by sending interrupt frames right after an
+utterance ends — while the server is still synthesizing. No network, no
+API keys: server modules are monkeypatched.
 """
 import array
 import asyncio
@@ -15,7 +18,6 @@ from fastapi.testclient import TestClient
 
 import server.main as M
 
-# ---- fakes ------------------------------------------------------------------
 ASR_SCRIPT = [
     "Delhi wali order ka status batao",
     "arre ruk ruk, Delhi bhejo usko",
@@ -27,29 +29,26 @@ ASR_SCRIPT = [
 LLM_REPLIES = ["Bilkul, main check karta hoon.", "Theek hai, Delhi bhej diya.", "Aapka swagat hai."]
 llm_calls: list[str] = []
 tts_calls: list[str] = []
-asr_i = 0
-llm_i = 0
+state = {"asr": 0, "llm": 0}
 
 
 async def fake_transcribe(pcm: bytes) -> str:
-    global asr_i
-    text = ASR_SCRIPT[min(asr_i, len(ASR_SCRIPT) - 1)]
-    asr_i += 1
+    text = ASR_SCRIPT[min(state["asr"], len(ASR_SCRIPT) - 1)]
+    state["asr"] += 1
     return text
 
 
 async def fake_complete(messages):
-    global llm_i
     llm_calls.append(messages[-1]["content"])
-    reply = LLM_REPLIES[min(llm_i, len(LLM_REPLIES) - 1)]
-    llm_i += 1
+    reply = LLM_REPLIES[min(state["llm"], len(LLM_REPLIES) - 1)]
+    state["llm"] += 1
     return reply
 
 
 async def fake_stream(text: str, voice=None):
     tts_calls.append(text)
-    for _ in range(6):  # 6 chunks x 40ms = agent "speaks" for ~240ms
-        await asyncio.sleep(0.04)
+    for _ in range(30):  # 30 x 60ms — interruptable mid-"speech"
+        await asyncio.sleep(0.06)
         yield b"AUDIO_CHUNK"
 
 
@@ -60,8 +59,7 @@ async def fake_synth(text: str, voice=None) -> bytes:
 
 @pytest.fixture(autouse=True)
 def _patch(monkeypatch):
-    global asr_i, llm_i
-    asr_i = llm_i = 0
+    state["asr"] = state["llm"] = 0
     llm_calls.clear()
     tts_calls.clear()
     monkeypatch.setattr(M.asr, "transcribe", fake_transcribe)
@@ -75,10 +73,9 @@ def _patch(monkeypatch):
     M.SESSIONS.clear()
 
 
-# ---- frame helpers ------------------------------------------------------------
 def _frame(active: bool) -> bytes:
     v = 12000 if active else 0
-    return array.array("h", [v] * 1600).tobytes()
+    return array.array("h", [v] * 2048).tobytes()
 
 F_ACTIVE, F_SILENCE = _frame(True), _frame(False)
 
@@ -92,7 +89,13 @@ def to_idle(ws):
     for _ in range(8):
         ws.send_bytes(F_SILENCE)
 
-def recv_until(ws, mtype, limit=200):
+def barge_in(ws):
+    """Interrupt right after an utterance: the 8th silence frame triggers
+    tts_start, so three active frames land while the agent is synthesizing."""
+    for _ in range(3):
+        ws.send_bytes(F_ACTIVE)
+
+def recv_until(ws, mtype, limit=300):
     for _ in range(limit):
         m = ws.receive_json()
         if m.get("type") == mtype:
@@ -105,34 +108,25 @@ def test_full_takeover_saga():
     with client.websocket_connect("/ws?token=test-token-123") as caller:
         caller.receive_json()  # initial status
 
-        # -- u1: normal turn, agent replies --
+        # -- u1: normal turn completes; single audio blob arrives --
         utterance(caller)
-        recv_until(caller, "audio")
+        audio = recv_until(caller, "audio")
+        assert audio["data"]
         assert llm_calls == ["Delhi wali order ka status batao"]
 
-        # -- barge-in #1: caller interrupts reply1 --
-        for _ in range(3):
-            caller.send_bytes(F_ACTIVE)
-        st = recv_until(caller, "agent_stopped")
-        assert st["latency_ms"] < 300
-
-        # -- u2: redirect -> normal LLM turn again --
+        # -- u2: barge-in DURING synthesis (no audio ever delivered) --
         to_idle(caller)
         utterance(caller)
-        recv_until(caller, "audio")
-        assert llm_calls[-1] == "arre ruk ruk, Delhi bhejo usko"
-
-        # -- barge-in #2 --
-        for _ in range(3):
-            caller.send_bytes(F_ACTIVE)
-        recv_until(caller, "agent_stopped")
+        barge_in(caller)
+        st = recv_until(caller, "agent_stopped")
+        assert st["latency_ms"] < 300
 
         # -- u3: "acha acha" -> stage-2 noise -> agent resumes remainder --
         to_idle(caller)
         utterance(caller)
         recv_until(caller, "audio")
-        resumed = [t for t in tts_calls if not t.startswith("[bc]")]
-        assert len(resumed) >= 3  # reply1, reply2, resume
+        assert "Theek hai, Delhi bhej diya." in tts_calls  # full replay
+        assert llm_calls[-1] == "arre ruk ruk, Delhi bhejo usko"
 
         # -- u4: frustration -> escalation + handoff packet --
         to_idle(caller)
@@ -173,8 +167,6 @@ def test_full_takeover_saga():
             recv_until(caller, "audio")
             assert llm_calls[-1] == "theek hai dhanyawad"
 
-    # ---- event-log assertions: the README numbers exist ----
-    logs = list(M.SESSIONS.values()) or []
     assert llm_calls == ["Delhi wali order ka status batao",
                          "arre ruk ruk, Delhi bhejo usko",
                          "theek hai dhanyawad"]

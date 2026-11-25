@@ -5,7 +5,7 @@
 Most voice agents today are a cascade — ears (ASR) → brain (LLM) → mouth (TTS) — glued over a phone network. The glue makes calls *possible*; what makes them *feel human* is the layer nobody builds: knowing when to stop talking, when to acknowledge, and when to fetch a human. Samvad is that layer, instrumented end-to-end.
 
 ```
-tests: 36 passing · stack: Python 3.12 · FastAPI · Groq (whisper-large-v3-turbo, llama-3.1-8b) · edge-tts
+tests: 36 passing · stack: Python 3.12 · FastAPI · Groq (whisper-large-v3, llama-3.1-8b) · edge-tts
 ```
 
 ## The problem, in one number
@@ -40,7 +40,7 @@ flowchart LR
         LOOP["Session loop"]
     end
     subgraph Models["Model providers"]
-        ASR["Groq whisper-large-v3-turbo"]
+        ASR["Groq whisper-large-v3"]
         LLM["Groq openai/gpt-oss-20b"]
         TTS["edge-tts streaming"]
     end
@@ -154,7 +154,7 @@ is how churn is manufactured.
 
 Hinglish is not a feature flag — it's the default test bed:
 
-- ASR on `whisper-large-v3-turbo` (materially better on code-mixed speech than smaller models)
+- ASR on `whisper-large-v3` (materially better on code-mixed speech than smaller models)
 - LLM system prompt mirrors the caller's language (Hinglish in → Hinglish out)
 - Backchannel banks, hard-stop words, noise words, frustration phrases, and
   intent keywords all have Hinglish sets (`server/lexicons.py`)

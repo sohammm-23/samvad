@@ -93,7 +93,9 @@ class Session:
         self.history: list = []
         self.limit = RateLimiter()
         self.utt_end_ts: float | None = None
+        self.utt_end_ts: float | None = None
         self.bad_frames = 0
+        self.echo_guard = 0  # frames to drop after killing TTS (echo tail)
         self.loop: asyncio.AbstractEventLoop | None = None  # caller session's loop
 
     async def send(self, obj: dict):
@@ -155,9 +157,14 @@ class Session:
 
         async def _run():
             try:
+                # accumulate the FULL utterance: mp3 chunks are not independently
+                # decodable, so per-chunk playback is what caused the broken audio
+                buf = bytearray()
                 async for chunk in tts.stream(text):
-                    self.agent_bytes_sent += len(chunk)
-                    await self.send({"type": "audio", "data": base64.b64encode(chunk).decode()})
+                    buf.extend(chunk)
+                if buf:
+                    self.agent_bytes_sent = len(buf)
+                    await self.send({"type": "audio", "data": base64.b64encode(bytes(buf)).decode()})
                 self.fsm.transition("tts_done")
                 await self.status()
             except asyncio.CancelledError:
@@ -181,6 +188,7 @@ class Session:
         self.log.log("barge_in", latency_ms=lat, reason=reason)
         if not self.human_mode:
             self.was_interrupted = True
+        self.echo_guard = 2  # drop the killed TTS's echo tail from the next transcript
         return lat
 
     async def handle_utterance(self):
@@ -307,6 +315,10 @@ class Session:
 
         # user_speaking
         if active:
+            if self.echo_guard > 0:  # speaker echo of the just-killed TTS
+                self.echo_guard -= 1
+                self.silence_frames = 0
+                return
             self.silence_frames = 0
             self.buf.extend(raw)
             self.spoken_frames += 1
