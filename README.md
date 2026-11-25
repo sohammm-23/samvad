@@ -41,7 +41,7 @@ flowchart LR
     end
     subgraph Models["Model providers"]
         ASR["Groq whisper-large-v3-turbo"]
-        LLM["Groq llama-3.1-8b-instant"]
+        LLM["Groq openai/gpt-oss-20b"]
         TTS["edge-tts streaming"]
     end
     LOG[("JSONL event log")]

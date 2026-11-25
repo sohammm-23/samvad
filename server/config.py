@@ -35,7 +35,7 @@ class Settings:
         self.host = _get("SAMVAD_HOST", "127.0.0.1")
         self.port = int(_get("SAMVAD_PORT", "8000"))
         self.asr_model = _get("SAMVAD_ASR_MODEL", "whisper-large-v3-turbo")
-        self.llm_model = _get("SAMVAD_LLM_MODEL", "llama-3.1-8b-instant")
+        self.llm_model = _get("SAMVAD_LLM_MODEL", "openai/gpt-oss-20b")
         self.tts_voice = _get("SAMVAD_TTS_VOICE", "en-IN-PrabhatNeural")
         self.sample_rate = 16000
 

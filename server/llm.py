@@ -20,9 +20,11 @@ async def complete(messages: list) -> str:
         "model": settings.llm_model,
         "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages,
         "temperature": 0.4,
-        "max_tokens": 120,
+        "max_tokens": 150,
         "stream": False,
     }
+    if "gpt-oss" in settings.llm_model:
+        payload["reasoning_effort"] = "low"  # keep voice latency down
     async with httpx.AsyncClient(timeout=30) as client:
         r = await client.post(
             GROQ_URL,

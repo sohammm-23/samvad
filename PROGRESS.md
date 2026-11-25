@@ -120,4 +120,5 @@
 | 2026-11-25 | Full v1 build: scaffold, core logic, takeover loop, security, 36 tests | ✅ all green · server boots · `pytest 36/36` |
 | 2026-11-25 (2) | Docs batch: README + mermaid diagrams + eraser files + handoff JSON Schema + DESIGN.md v1 | ✅ committed · UI redesign paused for direction choice |
 | 2026-11-25 (3) | UI redesign applied: "Editorial Warm" — Wispr Flow inspiration (floating call bar, event chips, serif hero) + shadcn token system | ✅ DESIGN.md updated · JS/logic untouched |
+| 2026-11-25 (4) | Live-run prep: GROQ_API_KEY wired into `.env` · key smoke-tested · migrated LLM off decommissioned `llama-3.1-8b-instant` → `openai/gpt-oss-20b` (reasoning_effort=low for latency) · mic-denial UX feedback added · deterministic intent fix | ✅ `pytest 36/36` · server live on :8123 · LLM ping "OK" |
 | next | UI redesign (chosen direction) · live run with GROQ_API_KEY → real metrics · demo video | ⬜ |
