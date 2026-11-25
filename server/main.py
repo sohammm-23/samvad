@@ -162,6 +162,12 @@ class Session:
                 await self.status()
             except asyncio.CancelledError:
                 raise
+            except Exception as e:
+                # a dead voice engine must never fail silently
+                self.log.log("tts_error", error=str(e)[:200])
+                self.fsm.reset_to_idle()
+                await self.status()
+                await self.send({"type": "error", "message": "voice engine failed — check server log"})
 
         self.agent_task = asyncio.create_task(_run())
 
