@@ -15,6 +15,7 @@ import json
 import os
 import secrets
 import time
+from collections import deque
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
@@ -96,6 +97,7 @@ class Session:
         self.utt_end_ts: float | None = None
         self.bad_frames = 0
         self.echo_guard = 0  # frames to drop after killing TTS (echo tail)
+        self.preroll: deque = deque(maxlen=2)  # last frames, prepended at onset
         self.loop: asyncio.AbstractEventLoop | None = None  # caller session's loop
 
     async def send(self, obj: dict):
@@ -204,7 +206,9 @@ class Session:
             text = ""
         self.log.log("transcript_final", text=text, chars=len(pcm) // 2)
         await self.send({"type": "transcript", "text": text, "final": True})
-        if not text:
+        if not text or len(text.strip()) < 3:
+            # silence or a Whisper hallucination fragment ("Wee.") — ignore
+            self.log.log("transcript_ignored", text=text, reason="too_short")
             self.fsm.reset_to_idle()
             await self.status()
             return
@@ -283,6 +287,7 @@ class Session:
         if len(self.buf) > BUFFER_CAP:  # run-away buffer guard
             await self.handle_utterance()
             return
+        self.preroll.append(raw)  # rolling pre-speech audio (stops first-word clipping)
         rms = rms_16(raw)
         active = self.vad.feed(rms)
         st = self.fsm.state
@@ -296,6 +301,7 @@ class Session:
             if active:
                 self.fsm.transition("speech_onset")
                 self.buf.clear()
+                self.buf.extend(b"".join(self.preroll))
                 self.spoken_frames = 0
                 self.silence_frames = 0
                 self.bc.reset_utterance()
@@ -305,6 +311,7 @@ class Session:
         if st == "idle":
             if active:
                 self.buf.clear()
+                self.buf.extend(b"".join(self.preroll))  # pre-speech audio
                 self.spoken_frames = 0
                 self.silence_frames = 0
                 self.bc.reset_utterance()
