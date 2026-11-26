@@ -24,10 +24,12 @@ async def synth_groq(text: str) -> bytes:
 
 
 async def say(text: str) -> tuple[bytes, str]:
-    """The mouth for agent replies. Returns (audio, fmt):
-    pure-English sentences -> Orpheus ('wav'); Hindi/Hinglish -> edge-tts
-    ('mp3', which handles both scripts with one persona voice)."""
-    if settings.has_llm_key and detect_language(text) == "en":
+    """The mouth for agent replies. Returns (audio, fmt).
+    Default persona: Neerja Expressive (en-IN) for everything — Indian
+    accent, expressive, reads Latin Hinglish + English. If the engine is
+    switched to 'groq' in config, pure-English sentences use Orpheus."""
+    if (settings.tts_engine == "groq" and settings.has_llm_key
+            and detect_language(text) == "en"):
         try:
             return await synth_groq(text), "wav"
         except Exception:
