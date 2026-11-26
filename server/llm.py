@@ -64,7 +64,7 @@ async def complete(messages: list) -> str:
                 "tool_calls": tool_calls,
             })
             for call in tool_calls:
-                result = agent_tools.execute(
+                result = await agent_tools.execute(
                     call["function"]["name"],
                     call["function"].get("arguments") or "{}",
                 )
