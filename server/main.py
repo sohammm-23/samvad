@@ -275,7 +275,7 @@ class Session:
             await self.send({"type": "error", "message": "could not generate a reply"})
             return
         self.history.append({"role": "assistant", "content": reply})
-        self.log.log("llm_reply", chars=len(reply))
+        self.log.log("llm_reply", chars=len(reply), text=reply)
         await self.speak(reply)
 
     async def on_audio(self, raw: bytes):
