@@ -216,9 +216,9 @@ function feed(text, cls) {
 }
 
 const queue = []; let playing = false;
-function playAudio(b64) {
+function playAudio(b64, fmt) {
   const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-  queue.push(URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" })));
+  queue.push(URL.createObjectURL(new Blob([bytes], { type: fmt === "wav" ? "audio/wav" : "audio/mpeg" })));
   pump();
 }
 function pump() {
@@ -316,7 +316,7 @@ $("start").onclick = async () => {
     } else if (m.type === "backchannel") {
       feed("bc: \u201c" + m.sound + "\u201d", "bc");
     } else if (m.type === "audio") {
-      playAudio(m.data);
+      playAudio(m.data, m.fmt);
     } else if (m.type === "agent_stopped") {
       feed(`barge-in · stopped mid-word · ${m.latency_ms}ms`, "stopmark");
       $("flash").textContent = "interrupted — " + m.latency_ms + "ms";

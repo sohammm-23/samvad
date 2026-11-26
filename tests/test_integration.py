@@ -45,11 +45,10 @@ async def fake_complete(messages):
     return reply
 
 
-async def fake_stream(text: str, voice=None):
+async def fake_say(text: str, voice=None):
     tts_calls.append(text)
-    for _ in range(30):  # 30 x 60ms — interruptable mid-"speech"
-        await asyncio.sleep(0.06)
-        yield b"AUDIO_CHUNK"
+    await asyncio.sleep(1.2)  # long enough to barge in mid-"speech"
+    return b"AUDIO_CHUNK", "wav"
 
 
 async def fake_synth(text: str, voice=None) -> bytes:
@@ -64,7 +63,7 @@ def _patch(monkeypatch):
     tts_calls.clear()
     monkeypatch.setattr(M.asr, "transcribe", fake_transcribe)
     monkeypatch.setattr(M.llm, "complete", fake_complete)
-    monkeypatch.setattr(M.tts, "stream", fake_stream)
+    monkeypatch.setattr(M.tts, "say", fake_say)
     monkeypatch.setattr(M.tts, "synth", fake_synth)
     M.PENDING.clear()
     M.SESSIONS.clear()

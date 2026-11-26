@@ -13,6 +13,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import secrets
 import time
 from collections import deque
@@ -159,14 +160,24 @@ class Session:
 
         async def _run():
             try:
-                # accumulate the FULL utterance: mp3 chunks are not independently
-                # decodable, so per-chunk playback is what caused the broken audio
-                buf = bytearray()
-                async for chunk in tts.stream(text):
-                    buf.extend(chunk)
-                if buf:
-                    self.agent_bytes_sent = len(buf)
-                    await self.send({"type": "audio", "data": base64.b64encode(bytes(buf)).decode()})
+                # sentence-level streaming: speak the first sentence while the
+                # rest synthesizes — no dead air, no mid-chunk stutter
+                parts = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", text) if s.strip()]
+                if not parts:
+                    parts = [text]
+                total = 0
+                for part in parts:
+                    clip, fmt = await tts.say(part)
+                    if not clip:
+                        continue
+                    total += len(clip)
+                    await self.send({"type": "audio",
+                                     "data": base64.b64encode(clip).decode(),
+                                     "fmt": fmt})
+                if total:
+                    self.agent_bytes_sent = total
+                else:
+                    raise RuntimeError("voice engine produced no audio")
                 self.fsm.transition("tts_done")
                 await self.status()
             except asyncio.CancelledError:

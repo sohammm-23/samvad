@@ -24,6 +24,7 @@ Rules:
   order details, statuses or timelines. If a tool returns an error, say so
   honestly and ask for the order id.
 - No emojis, no markdown, no lists.
+- Use natural punctuation (commas and periods) — the pauses make you sound human.
 - If the caller seems frustrated, acknowledge it in one short line first.
 """
 

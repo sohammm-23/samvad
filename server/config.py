@@ -37,6 +37,7 @@ class Settings:
         self.asr_model = _get("SAMVAD_ASR_MODEL", "whisper-large-v3")
         self.llm_model = _get("SAMVAD_LLM_MODEL", "openai/gpt-oss-120b")
         self.tts_voice = _get("SAMVAD_TTS_VOICE", "hi-IN-MadhurNeural")
+        self.tts_voice_en = _get("SAMVAD_TTS_VOICE_EN", "daniel")
         self.sample_rate = 16000
 
     @property
