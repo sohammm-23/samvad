@@ -34,7 +34,7 @@
 - [x] Repo layout: `server/` (12 modules) · `web/` (caller UI with in-page desk popup) · `tests/` (7 files) · `scripts/report.py`
 - [x] `.env.example`, `.gitignore` (never commits `.env`, `logs/`)
 
-## M1 — Voice pipeline skeleton ✅ (code)
+## M1 — Voice pipeline skeleton ✅ (live)
 
 - [x] `server/main.py` — FastAPI app, caller WS `/ws`, desk WS `/console`, static serving
 - [x] `web/index.html` — mic capture (16k mono PCM, echo-cancellation on), 100ms frames over WS, audio playback queue, live state/transcript/feed
@@ -122,3 +122,6 @@
 | 2026-11-25 (3) | UI redesign applied: "Editorial Warm" — Wispr Flow inspiration (floating call bar, event chips, serif hero) + shadcn token system | ✅ DESIGN.md updated · JS/logic untouched |
 | 2026-11-25 (4) | Live-run prep: GROQ_API_KEY wired into `.env` · key smoke-tested · migrated LLM off decommissioned `llama-3.1-8b-instant` → `openai/gpt-oss-20b` (reasoning_effort=low for latency) · mic-denial UX feedback added · deterministic intent fix | ✅ `pytest 36/36` · server live on :8123 · LLM ping "OK" |
 | 2026-11-27 (1) | Live-run debugging: ScriptProcessor power-of-two crash + AudioContext fallback; Urdu-script ASR confusion killed (no prompt bias, reply language judged by words not script); preroll buffer; hallucination filter; **agentic tool calling** (orders/cancel/refund/store-info mock backend, replies logged in full) | ✅ `pytest 36/36` · grounded replies verified — real order data, tool-refused-cancel → offered refund |
+| 2026-11-27 (2) | Voice: sample board (12 voices, `samples/index.html`); user picks wired — Orpheus `daniel` for English + Neerja Expressive for Hindi/Hinglish; brain upgraded `gpt-oss-20b` → `gpt-oss-120b`; live-awareness tools (datetime + Google News RSS); sentence-level streaming TTS | ✅ `pytest 36/36` |
+| 2026-11-29 (1) | **v2 streaming pipeline**: turn-as-cancellable-task (real barge-in during ASR/LLM — mid-"thinking" interrupts cancel the in-flight turn); streamed LLM with tool rounds chained to sentence-level TTS via ordered queue; partial ASR — live interim transcripts in UI + word-probe barge-in during agent speech; preroll on every interrupt path; probes separated via `partial` flag | ✅ `pytest 36/36` · streaming brain measured: first token 1,137ms, tool at 820ms, full 1,210ms · server v0.2.0 live |
+| next | **Sequence step 2: real phone call** (Twilio/Exotel media streams into the pipeline) → BFSI collections demo → Samvad Live deploy → benchmark posts | ⬜ |
