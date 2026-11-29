@@ -22,7 +22,7 @@ import secrets
 import time
 from collections import deque
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -35,6 +35,7 @@ from .events import EventLog
 from .fsm import TurnFSM
 from .lexicons import HANDOFF_LINE
 from .session import RateLimiter, rms_16
+from .twilio_bridge import mulaw_to_pcm16
 from .vad import EnergyVAD
 
 app = FastAPI(title="Samvad")
@@ -67,6 +68,119 @@ async def index():
 @app.get("/healthz")
 async def healthz():
     return JSONResponse({"ok": True, "name": "samvad", "version": "0.2.0"})
+
+
+# ---- Twilio phone-call transport -------------------------------------------------
+def _public_ws_url() -> str:
+    base = (os.environ.get("SAMVAD_PUBLIC_URL")
+            or os.environ.get("ngrok_url", "")).rstrip("/")
+    if base.startswith("https://"):
+        return base.replace("https://", "wss://", 1)
+    if base.startswith("http://"):
+        return base.replace("http://", "ws://", 1)
+    return base + "/media-stream" if base else ""
+
+
+@app.post("/twilio/voice")
+async def twilio_voice(request: Request):
+    """Voice webhook: answers the call and opens the bidirectional media
+    stream into Samvad. Set SAMVAD_PUBLIC_URL (ngrok) before dialing."""
+    ws_url = _public_ws_url()
+    if not ws_url:
+        return Response(
+            '<?xml version="1.0" encoding="UTF-8"?><Response><Say>Samvad is not '
+            'configured for phone calls yet. Goodbye.</Say></Response>',
+            media_type="text/xml")
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        "<Response><Connect><Stream url=\"%s\">"
+        "<Parameter name=\"token\" value=\"%s\"/>"
+        "</Stream></Connect></Response>" % (ws_url, ws_token())
+    )
+    return Response(xml, media_type="text/xml")
+
+
+@app.websocket("/media-stream")
+async def media_stream(ws: WebSocket):
+    """Twilio <-> Session bridge. Auth via the 'token' Stream Parameter in
+    the start event; inbound mu-law is decoded to 16k frames for on_audio,
+    agent replies are transcoded back to mu-law media events."""
+    await ws.accept()
+    stream_sid = None
+    session: Session | None = None
+    adapter: TwilioMediaAdapter | None = None
+    queue: asyncio.Queue = asyncio.Queue()
+    drainer: asyncio.Task | None = None
+    try:
+        while True:
+            raw = await ws.receive_text()
+            msg = json.loads(raw)
+            event = msg.get("event")
+            if event == "start":
+                meta = msg.get("start", {})
+                stream_sid = meta.get("streamSid", "")
+                params = {p.get("parameterName") or p.get("name"):
+                          p.get("parameterValue") or p.get("value")
+                          for p in meta.get("parameters", []) if isinstance(p, dict)}
+                token = (params.get("token") or meta.get("customParameters", {}).get("token") or "")
+                if not secrets.compare_digest(token, ws_token()):
+                    await ws.close(code=4401)
+                    return
+                session = Session(ws, int(time.time() * 1000) % 10_000_000)
+                session.loop = asyncio.get_running_loop()
+                SESSIONS[session.sid] = session
+                adapter = TwilioMediaAdapter(ws, stream_sid)
+                session.ws = adapter  # Session.send -> mu-law events
+                await session.status()
+                print(f"[phone] call connected (stream {stream_sid})", flush=True)
+
+                async def drain():
+                    carry = b""
+                    while True:
+                        pcm8k = await queue.get()
+                        if pcm8k is None:
+                            break
+                        pcm16k = pcm8k  # already upsampled below
+                        data = carry + pcm16k
+                        while len(data) >= 4096:
+                            await session.on_audio(data[:4096])
+                            data = data[4096:]
+                        carry = data
+
+                drainer = asyncio.create_task(drain())
+            elif event == "media" and session is not None:
+                audio = base64.b64decode(msg["media"]["payload"])
+                pcm8k = mulaw_to_pcm16(audio)
+                # upsample 8k -> 16k before pushing into the pipeline
+                n = len(pcm8k) // 2
+                up = bytearray()
+                for i in range(n):
+                    v = int.from_bytes(pcm8k[i * 2:i * 2 + 2], "little", signed=True)
+                    up += (v & 0xFF).to_bytes(1, "little")
+                    up += ((v >> 8) & 0xFF).to_bytes(1, "little")
+                    up += (v & 0xFF).to_bytes(1, "little")
+                    up += ((v >> 8) & 0xFF).to_bytes(1, "little")
+                await queue.put(bytes(up))
+            elif event == "stop":
+                break
+    except WebSocketDisconnect:
+        pass
+    finally:
+        await queue.put(None)
+        if drainer:
+            try:
+                await asyncio.wait_for(drainer, timeout=3)
+            except Exception:
+                drainer.cancel()
+        if session:
+            await session._cancel_turn()
+            if session.partial_task and not session.partial_task.done():
+                session.partial_task.cancel()
+            if session.sid in PENDING:
+                PENDING.remove(session.sid)
+            SESSIONS.pop(session.sid, None)
+            session.log.log("session_end")
+        print("[phone] call ended", flush=True)
 
 
 # ---- tuning constants ---------------------------------------------------------
