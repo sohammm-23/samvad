@@ -1,13 +1,17 @@
-"""Samvad server — FastAPI + two authenticated websockets (caller, console).
+"""Samvad server (v2) — FastAPI + two authenticated websockets (caller, desk).
 
-Security posture (v1):
-- Two WS endpoints, guarded by a per-run random token (compare_digest).
-- No admin endpoints. No config/env endpoint. Static files served from
-  web/ only; .env lives at the repo root outside web/.
-- Frame size caps, utterance buffer cap, per-connection rate limiting.
-- Error payloads are generic; no internals, no secrets.
-- The takeover loop is validated server-side: only escalated sessions can
-  be accepted, only an attached console can speak for the human.
+v2 streaming architecture:
+- The whole turn (ASR -> LLM stream -> chained TTS) runs as ONE cancellable
+  task, so the frame loop keeps processing mic input during ASR, tool calls
+  and synthesis — a caller can interrupt the agent mid-"thinking".
+- Partial ASR every ~1s: interim transcripts to the UI while the caller
+  speaks, and a word-probe during agent speech that can barge-in on WORDS
+  ("arre ruk", "no wait") — not just on loudness.
+
+Security posture (v1, unchanged):
+- Two WS endpoints, per-run random token (compare_digest), no admin/config
+  endpoints, static served from web/ only, frame + buffer caps, per-
+  connection rate limiting, generic error payloads, no secret exposure.
 """
 import asyncio
 import base64
@@ -43,7 +47,7 @@ def ws_token() -> str:
     return os.environ.get("SAMVAD_WS_TOKEN") or _GENERATED
 
 
-CONSOLES: set = set()      # connected human-agent consoles
+CONSOLES: set = set()      # connected human-agent desks
 SESSIONS: dict = {}        # sid -> Session
 PENDING: list = []         # sids with an unaccepted escalation
 
@@ -62,13 +66,18 @@ async def index():
 
 @app.get("/healthz")
 async def healthz():
-    return JSONResponse({"ok": True, "name": "samvad", "version": "0.1.0"})
+    return JSONResponse({"ok": True, "name": "samvad", "version": "0.2.0"})
 
 
-# ---- session ----------------------------------------------------------------
+# ---- tuning constants ---------------------------------------------------------
 MAX_CHUNK = 65536
-BUFFER_CAP = 16000 * 2 * 90
-END_FRAMES = 7      # ~700ms trailing silence ends an utterance
+BUFFER_CAP = 16000 * 2 * 90   # 90s of speech
+END_FRAMES = 7                # ~900ms trailing silence ends an utterance (128ms frames)
+BC_PAUSE_FRAMES = 4           # ~512ms mid-utterance pause -> backchannel
+PARTIAL_EVERY = 8             # ~1s between interim ASR probes
+WORD_PROBE_EVERY = 10         # ~1.3s between word-probes during agent speech
+PROBE_TAIL_FRAMES = 12        # ~1.5s of mic used for the word probe
+PARTIAL_TAIL_BYTES = 16000 * 2 * 3  # last ~3s of speech for interim transcripts
 
 
 class Session:
@@ -82,9 +91,12 @@ class Session:
         self.sentinel = EscalationSentinel()
         self.log = EventLog(LOGS_DIR / f"session_{sid}.jsonl")
         self.buf = bytearray()
+        self.rolling: deque = deque(maxlen=16)   # last ~2s of mic (word probe)
+        self.preroll: deque = deque(maxlen=2)    # pre-speech audio (no clipped first words)
         self.spoken_frames = 0
         self.silence_frames = 0
-        self.agent_task: asyncio.Task | None = None
+        self.turn_task: asyncio.Task | None = None    # the whole ASR->LLM->TTS turn
+        self.partial_task: asyncio.Task | None = None  # interim ASR / word probe
         self.agent_text = ""
         self.agent_bytes_sent = 0
         self.was_interrupted = False
@@ -95,19 +107,19 @@ class Session:
         self.history: list = []
         self.limit = RateLimiter()
         self.utt_end_ts: float | None = None
-        self.utt_end_ts: float | None = None
         self.bad_frames = 0
+        self.frame_in_state = 0
         self.echo_guard = 0  # frames to drop after killing TTS (echo tail)
-        self.preroll: deque = deque(maxlen=2)  # last frames, prepended at onset
-        self.loop: asyncio.AbstractEventLoop | None = None  # caller session's loop
+        self.loop: asyncio.AbstractEventLoop | None = None
 
+    # -- transport -----------------------------------------------------------
     async def send(self, obj: dict):
-        """Always delivers on the caller session's loop — safe when invoked
-        from the console's loop (human takeover)."""
+        """Always delivers on the caller session's loop — safe from the desk."""
         data = json.dumps(obj, ensure_ascii=False)
         if self.loop is not None and self.loop is not asyncio.get_running_loop():
             try:
-                asyncio.run_coroutine_threadsafe(self.ws.send_text(data), self.loop).result(timeout=5)
+                asyncio.run_coroutine_threadsafe(
+                    self.ws.send_text(data), self.loop).result(timeout=5)
             except Exception:
                 pass
             return
@@ -125,75 +137,196 @@ class Session:
             m.update(extra)
         await self.send(m)
 
-    async def _cancel_agent(self):
-        if self.agent_task:
-            self.agent_task.cancel()
+    async def _cancel_turn(self):
+        if self.turn_task:
+            self.turn_task.cancel()
             try:
-                await self.agent_task
-            except asyncio.CancelledError:
+                await self.turn_task
+            except (asyncio.CancelledError, Exception):
                 pass
-            self.agent_task = None
+            self.turn_task = None
 
+    # -- speech output ---------------------------------------------------------
     async def speak(self, text: str, source: str = "ai", is_resume: bool = False):
-        """Public entry — always executes on the caller session's loop."""
+        """Public entry — marshals onto the caller loop when called cross-loop."""
         if self.loop is not None and self.loop is not asyncio.get_running_loop():
-            await asyncio.wrap_future(
-                asyncio.run_coroutine_threadsafe(
-                    self._speak_on_loop(text, source, is_resume), self.loop))
+            await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(
+                self._speak_text(text, source, is_resume), self.loop))
             return
-        await self._speak_on_loop(text, source, is_resume)
+        await self._speak_text(text, source, is_resume)
 
-    async def _speak_on_loop(self, text: str, source: str = "ai", is_resume: bool = False):
+    async def _speak_text(self, text: str, source: str = "ai", is_resume: bool = False):
         if not text.strip():
             return
-        await self._cancel_agent()
         self.fsm.transition("tts_start")
         await self.status()
         self.agent_text = text
         self.agent_bytes_sent = 0
-        lat = None
-        if self.utt_end_ts is not None and source == "ai" and not is_resume:
-            lat = int((time.time() - self.utt_end_ts) * 1000)
-            self.utt_end_ts = None
-            self.log.log("turn_latency", latency_ms=lat)
         self.log.log("tts_start", is_resume=is_resume, chars=len(text), source=source)
+        parts = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", text) if s.strip()] or [text]
+        first_audio = True
+        total = 0
+        for part in parts:
+            clip, fmt = await tts.say(part)
+            if not clip:
+                continue
+            if first_audio and self.utt_end_ts is not None:
+                lat = int((time.time() - self.utt_end_ts) * 1000)
+                self.utt_end_ts = None
+                self.log.log("turn_latency", latency_ms=lat)
+            first_audio = False
+            total += len(clip)
+            self.agent_bytes_sent += len(clip)
+            await self.send({"type": "audio",
+                             "data": base64.b64encode(clip).decode(),
+                             "fmt": fmt})
+        if total == 0:
+            raise RuntimeError("voice engine produced no audio")
+        self.fsm.transition("tts_done")
+        await self.status()
 
-        async def _run():
+    # -- the v2 turn: ASR -> stream LLM -> chained TTS, all cancellable ----------
+    async def run_turn(self, pcm: bytes):
+        try:
             try:
-                # sentence-level streaming: speak the first sentence while the
-                # rest synthesizes — no dead air, no mid-chunk stutter
-                parts = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", text) if s.strip()]
-                if not parts:
-                    parts = [text]
-                total = 0
-                for part in parts:
-                    clip, fmt = await tts.say(part)
-                    if not clip:
-                        continue
-                    total += len(clip)
+                text = (await asr.transcribe(pcm)).strip()
+            except Exception:
+                text = ""
+            self.log.log("transcript_final", text=text, chars=len(pcm) // 2)
+            await self.send({"type": "transcript", "text": text, "final": True})
+            if len(text) < 3:
+                self.log.log("transcript_ignored", text=text, reason="too_short")
+                self.fsm.reset_to_idle()
+                await self.status()
+                return
+            # the caller's turn joins history BEFORE branching
+            self.history.append({"role": "user", "content": text})
+
+            # HUMAN MODE: forward to the desk, don't think, don't escalate
+            if self.human_mode:
+                if self.console:
+                    try:
+                        await self.console.send_text(json.dumps(
+                            {"type": "caller_transcript", "sid": self.sid, "text": text}))
+                    except Exception:
+                        pass
+                self.fsm.reset_to_idle()
+                await self.status()
+                return
+
+            # stage 2: semantic verdict on the utterance that interrupted us
+            if self.was_interrupted:
+                self.was_interrupted = False
+                decision = classify_interrupt(text)
+                self.log.log("interrupt_classified", decision=decision, text=text)
+                if decision == "noise":
+                    remaining = estimate_remaining(self.agent_text, self.agent_bytes_sent)
+                    if remaining:
+                        await self._speak_text(remaining, is_resume=True)
+                    else:
+                        self.fsm.reset_to_idle()
+                        await self.status()
+                    return
+                if decision == "hard_stop":
+                    await self._speak_text("Theek hai, main sun raha hoon.")
+                    return
+                # "redirect" falls through to a normal turn
+
+            # escalation sentinel -> handoff packet -> offer to the desk
+            trigger = self.sentinel.check(text)
+            if trigger:
+                packet = self.sentinel.build_packet(trigger, self.history)
+                self.pending_packet = packet
+                self.handoff_ts = time.time()
+                PENDING.append(self.sid)
+                self.log.log("handoff", trigger=trigger, intent=packet["intent"])
+                await self.send({"type": "handoff", "packet": packet})
+                for c in list(CONSOLES):
+                    try:
+                        await c.send_text(json.dumps(
+                            {"type": "incoming", "sid": self.sid, "packet": packet}))
+                    except Exception:
+                        pass
+                self.history.append({"role": "user", "content": text})
+                await self._speak_text(HANDOFF_LINE)
+                return
+
+            # normal agentic streamed turn
+            await self._agentic_turn()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            self.log.log("turn_error", error=str(e)[:200])
+            self.fsm.reset_to_idle()
+            await self.status()
+            await self.send({"type": "error", "message": "turn failed — check server log"})
+
+    async def _agentic_turn(self):
+        q: asyncio.Queue = asyncio.Queue()
+
+        async def speak_worker():
+            while True:
+                part = await q.get()
+                if part is None:
+                    break
+                clip, fmt = await tts.say(part)
+                if clip:
+                    if self.utt_end_ts is not None:
+                        lat = int((time.time() - self.utt_end_ts) * 1000)
+                        self.utt_end_ts = None
+                        self.log.log("turn_latency", latency_ms=lat)
+                    self.agent_bytes_sent += len(clip)
                     await self.send({"type": "audio",
                                      "data": base64.b64encode(clip).decode(),
                                      "fmt": fmt})
-                if total:
-                    self.agent_bytes_sent = total
-                else:
-                    raise RuntimeError("voice engine produced no audio")
-                self.fsm.transition("tts_done")
-                await self.status()
+
+        worker = asyncio.create_task(speak_worker())
+        full = ""
+        pending = ""
+        self.fsm.transition("tts_start")
+        await self.status()
+        self.log.log("tts_start", is_resume=False, source="ai", streaming=True)
+        try:
+            async for ev in llm.stream_reply(self.history[-12:]):
+                if ev[0] == "text":
+                    pending += ev[1]
+                    full += ev[1]
+                    while True:
+                        m = re.search(r"(?<=[.!?।])\s", pending)
+                        if not m:
+                            break
+                        sent, pending = pending[:m.end()].strip(), pending[m.end():]
+                        if sent:
+                            await q.put(sent)
+                elif ev[0] == "tool":
+                    self.log.log("tool_exec", tool=ev[1], result=ev[2][:200])
+            if pending.strip():
+                await q.put(pending.strip())
+        finally:
+            await q.put(None)
+            try:
+                await worker
             except asyncio.CancelledError:
                 raise
-            except Exception as e:
-                # a dead voice engine must never fail silently
-                self.log.log("tts_error", error=str(e)[:200])
-                self.fsm.reset_to_idle()
-                await self.status()
-                await self.send({"type": "error", "message": "voice engine failed — check server log"})
+            except Exception:
+                pass
 
-        self.agent_task = asyncio.create_task(_run())
+        if full:
+            self.history.append({"role": "assistant", "content": full})
+            self.log.log("llm_reply", chars=len(full), text=full)
+            self.agent_text = full
+        if self.agent_bytes_sent == 0:
+            self.log.log("tts_error", error="no audio produced for turn")
+            self.fsm.reset_to_idle()
+            await self.status()
+            await self.send({"type": "error", "message": "voice engine produced no audio"})
+            return
+        self.fsm.transition("tts_done")
+        await self.status()
 
     async def stop_agent(self, reason: str = "barge_in") -> int:
         t0 = time.time()
-        await self._cancel_agent()
+        await self._cancel_turn()
         lat = int((time.time() - t0) * 1000)
         self.fsm.transition("barge_in")
         await self.status()
@@ -204,112 +337,62 @@ class Session:
         self.echo_guard = 2  # drop the killed TTS's echo tail from the next transcript
         return lat
 
-    async def handle_utterance(self):
-        pcm = bytes(self.buf)
-        self.buf.clear()
-        self.fsm.transition("speech_end")
-        await self.status()
-        self.utt_end_ts = time.time()
+    # -- partial ASR: interim transcripts + word-triggered barge-in -------------
+    async def _spawn_partial(self, pcm: bytes, mode: str, partial: bool):
+        if self.partial_task and not self.partial_task.done():
+            return  # one probe at a time
+        self.partial_task = asyncio.create_task(self._partial_job(pcm, mode, partial))
 
+    async def _partial_job(self, pcm: bytes, mode: str, partial: bool):
         try:
-            text = await asr.transcribe(pcm)
-        except Exception:
-            text = ""
-        self.log.log("transcript_final", text=text, chars=len(pcm) // 2)
-        await self.send({"type": "transcript", "text": text, "final": True})
-        if not text or len(text.strip()) < 3:
-            # silence or a Whisper hallucination fragment ("Wee.") — ignore
-            self.log.log("transcript_ignored", text=text, reason="too_short")
-            self.fsm.reset_to_idle()
-            await self.status()
-            return
-        # the caller's turn joins history BEFORE any branching, so the
-        # handoff packet and the LLM both see the utterance that triggered them
-        self.history.append({"role": "user", "content": text})
-
-        # HUMAN MODE: forward to the desk, don't think, don't escalate
-        if self.human_mode:
-            if self.console:
-                try:
-                    await self.console.send_text(json.dumps(
-                        {"type": "caller_transcript", "sid": self.sid, "text": text}))
-                except Exception:
-                    pass
-            self.fsm.reset_to_idle()
-            await self.status()
-            return
-
-        # Stage 2: semantic verdict on the utterance that interrupted us
-        if self.was_interrupted:
-            self.was_interrupted = False
-            decision = classify_interrupt(text)
-            self.log.log("interrupt_classified", decision=decision, text=text)
-            if decision == "noise":
-                remaining = estimate_remaining(self.agent_text, self.agent_bytes_sent)
-                if remaining:
-                    await self.speak(remaining, is_resume=True)
-                else:
-                    self.fsm.reset_to_idle()
-                    await self.status()
+            t = (await asr.transcribe(pcm, partial=partial)).strip()
+            if not t:
                 return
-            if decision == "hard_stop":
-                await self.speak("Theek hai, main sun raha hoon.")
+            if mode == "ui":
+                await self.send({"type": "transcript", "text": t, "final": False})
                 return
-            # "redirect" falls through to a normal turn
-
-        # Escalation sentinel -> handoff packet -> offer to the desk
-        trigger = self.sentinel.check(text)
-        if trigger:
-            packet = self.sentinel.build_packet(trigger, self.history)
-            self.pending_packet = packet
-            self.handoff_ts = time.time()
-            PENDING.append(self.sid)
-            self.log.log("handoff", trigger=trigger, intent=packet["intent"])
-            await self.send({"type": "handoff", "packet": packet})
-            for c in list(CONSOLES):
-                try:
-                    await c.send_text(json.dumps(
-                        {"type": "incoming", "sid": self.sid, "packet": packet}))
-                except Exception:
-                    pass
-            await self.speak(HANDOFF_LINE)
-            return
-
-        # Normal LLM turn
-        try:
-            reply = await llm.complete(self.history[-12:])
+            # word probe while the agent is speaking
+            low = t.lower()
+            if len(low) > 3 and classify_interrupt(low) in ("hard_stop", "redirect"):
+                self.log.log("word_probe_hit", text=low)
+                await self.stop_agent(reason="word_trigger")
         except Exception:
-            reply = ""
-        if not reply:
-            self.fsm.reset_to_idle()
-            await self.status()
-            await self.send({"type": "error", "message": "could not generate a reply"})
-            return
-        self.history.append({"role": "assistant", "content": reply})
-        self.log.log("llm_reply", chars=len(reply), text=reply)
-        await self.speak(reply)
+            pass
+        finally:
+            self.partial_task = None
 
+    # -- the frame path -----------------------------------------------------------
     async def on_audio(self, raw: bytes):
         if len(raw) > MAX_CHUNK or len(raw) % 2 != 0:
             self.bad_frames += 1
             if self.bad_frames > 50:
                 await self.ws.close(code=4410)
             return
-        if len(self.buf) > BUFFER_CAP:  # run-away buffer guard
-            await self.handle_utterance()
+        if len(self.buf) > BUFFER_CAP:
+            await self._end_utterance()
             return
-        self.preroll.append(raw)  # rolling pre-speech audio (stops first-word clipping)
+        self.rolling.append(raw)
+        self.preroll.append(raw)
         rms = rms_16(raw)
         active = self.vad.feed(rms)
         st = self.fsm.state
 
         if st == "agent_speaking":
-            if self.agent_task and self.judge.on_frame(active):
+            if self.turn_task and self.judge.on_frame(active):
                 await self.stop_agent()
+                return
+            self.frame_in_state += 1
+            if (self.frame_in_state % WORD_PROBE_EVERY == 0
+                    and settings.has_llm_key and not self.partial_task):
+                tail = b"".join(list(self.rolling)[-PROBE_TAIL_FRAMES:])
+                await self._spawn_partial(tail, "word_probe", True)
             return
 
         if st == "thinking":
-            if active:
+            if active:  # caller cut in while ASR/LLM was in flight — kill the turn
+                t0 = time.time()
+                await self._cancel_turn()
+                lat = int((time.time() - t0) * 1000)
                 self.fsm.transition("speech_onset")
                 self.buf.clear()
                 self.buf.extend(b"".join(self.preroll))
@@ -317,12 +400,16 @@ class Session:
                 self.silence_frames = 0
                 self.bc.reset_utterance()
                 await self.status()
+                await self.send({"type": "agent_stopped", "latency_ms": lat})
+                self.log.log("barge_in", latency_ms=lat, reason="thinking_interrupt")
+                if not self.human_mode:
+                    self.was_interrupted = True
             return
 
         if st == "idle":
             if active:
                 self.buf.clear()
-                self.buf.extend(b"".join(self.preroll))  # pre-speech audio
+                self.buf.extend(b"".join(self.preroll))
                 self.spoken_frames = 0
                 self.silence_frames = 0
                 self.bc.reset_utterance()
@@ -340,6 +427,11 @@ class Session:
             self.silence_frames = 0
             self.buf.extend(raw)
             self.spoken_frames += 1
+            self.frame_in_state += 1
+            if (self.spoken_frames % PARTIAL_EVERY == 0 and len(self.buf) > PARTIAL_TAIL_BYTES
+                    and settings.has_llm_key and not self.partial_task):
+                tail = bytes(self.buf)[-PARTIAL_TAIL_BYTES:]
+                await self._spawn_partial(tail, "ui", True)
         else:
             self.silence_frames += 1
             sound = self.bc.on_frame(False, self.spoken_frames)
@@ -348,18 +440,33 @@ class Session:
                 await self.send({"type": "backchannel", "sound": sound})
                 try:
                     clip = await tts.synth(sound)
-                    await self.send({"type": "audio", "data": base64.b64encode(clip).decode()})
+                    await self.send({"type": "audio",
+                                     "data": base64.b64encode(clip).decode(),
+                                     "fmt": "mp3"})
                 except Exception:
                     pass
             if self.silence_frames >= END_FRAMES:
                 if len(self.buf) > 0:
-                    await self.handle_utterance()
+                    await self._end_utterance()
                 else:
                     self.fsm.reset_to_idle()
                     await self.status()
 
+    async def _end_utterance(self):
+        if self.partial_task and not self.partial_task.done():
+            self.partial_task.cancel()  # the final ASR is authoritative
+        self.fsm.transition("speech_end")  # user_speaking -> thinking
+        await self.status()
+        self.utt_end_ts = time.time()
+        pcm = bytes(self.buf)
+        self.buf.clear()
+        self.spoken_frames = 0
+        self.silence_frames = 0
+        self.frame_in_state = 0
+        self.turn_task = asyncio.create_task(self.run_turn(pcm))
 
-# ---- caller websocket ----------------------------------------------------------
+
+# ---- caller websocket -------------------------------------------------------------
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
     token = ws.query_params.get("token", "")
@@ -397,8 +504,10 @@ async def ws_endpoint(ws: WebSocket):
     except WebSocketDisconnect:
         pass
     finally:
-        await s._cancel_agent()
-        if s.console and s.human_mode:  # caller hung up mid-human-call
+        await s._cancel_turn()
+        if s.partial_task and not s.partial_task.done():
+            s.partial_task.cancel()
+        if s.console and s.human_mode:
             try:
                 await s.console.send_text(json.dumps({"type": "caller_left", "sid": sid}))
             except Exception:
@@ -409,7 +518,7 @@ async def ws_endpoint(ws: WebSocket):
         s.log.log("session_end")
 
 
-# ---- human agent console ---------------------------------------------------------
+# ---- human agent desk ---------------------------------------------------------------
 @app.websocket("/console")
 async def console_endpoint(ws: WebSocket):
     token = ws.query_params.get("token", "")
@@ -490,4 +599,3 @@ async def console_endpoint(ws: WebSocket):
                 await attached.status({"human_mode": False})
             except Exception:
                 pass
-

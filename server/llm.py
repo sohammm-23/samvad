@@ -79,3 +79,76 @@ async def complete(messages: list) -> str:
                 })
 
         return "Main isko check kar raha hoon, ek minute dijiye."
+
+
+async def stream_reply(messages: list):
+    """v2 streaming brain. Yields:
+        ("text", delta)          — spoken text, chunk by chunk, across rounds
+        ("tool", name, result)   — after each executed tool call
+    Tool rounds are handled internally: the generator keeps streaming the
+    follow-up round until the model answers in plain text."""
+    convo = [{"role": "system", "content": SYSTEM_PROMPT}] + list(messages)
+    base = {
+        "model": settings.llm_model,
+        "temperature": 0.4,
+        "max_tokens": 250,
+        "stream": True,
+        "tools": agent_tools.TOOLS,
+        "tool_choice": "auto",
+    }
+    if "gpt-oss" in settings.llm_model:
+        base["reasoning_effort"] = "low"  # keep voice latency down
+
+    async with httpx.AsyncClient(timeout=120) as client:
+        for _round in range(MAX_TOOL_ROUNDS):
+            payload = dict(base)
+            payload["messages"] = convo
+            tool_acc: dict = {}
+
+            async with client.stream(
+                "POST", GROQ_URL,
+                headers={"Authorization": f"Bearer {settings.groq_api_key}"},
+                json=payload,
+            ) as r:
+                r.raise_for_status()
+                async for line in r.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data)
+                    except json.JSONDecodeError:
+                        continue
+                    for ch in chunk.get("choices", []):
+                        delta = ch.get("delta") or {}
+                        if delta.get("content"):
+                            yield "text", delta["content"]
+                        for tc in delta.get("tool_calls") or []:
+                            i = tc.get("index", 0)
+                            acc = tool_acc.setdefault(i, {"id": "", "name": "", "args": ""})
+                            if tc.get("id"):
+                                acc["id"] = tc["id"]
+                            fn = tc.get("function") or {}
+                            if fn.get("name"):
+                                acc["name"] += fn["name"]
+                            if fn.get("arguments"):
+                                acc["args"] += fn["arguments"]
+
+            if not tool_acc:
+                return  # plain-text answer, fully streamed
+
+            calls = []
+            for i, a in sorted(tool_acc.items()):
+                calls.append({"id": a["id"] or f"call_{i}", "type": "function",
+                              "function": {"name": a["name"],
+                                           "arguments": a["args"] or "{}"}})
+            convo.append({"role": "assistant", "content": "", "tool_calls": calls})
+            for i, a in sorted(tool_acc.items()):
+                result = await agent_tools.execute(a["name"], a["args"] or "{}")
+                yield "tool", a["name"], result
+                convo.append({"role": "tool", "tool_call_id": a["id"] or f"call_{i}",
+                              "content": result})
+
+    yield "text", "Main isko check kar raha hoon, ek minute dijiye."

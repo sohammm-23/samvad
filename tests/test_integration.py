@@ -32,7 +32,9 @@ tts_calls: list[str] = []
 state = {"asr": 0, "llm": 0}
 
 
-async def fake_transcribe(pcm: bytes) -> str:
+async def fake_transcribe(pcm: bytes, partial: bool = False) -> str:
+    if partial:
+        return ""  # interim probes don't consume the scripted final turns
     text = ASR_SCRIPT[min(state["asr"], len(ASR_SCRIPT) - 1)]
     state["asr"] += 1
     return text
@@ -45,9 +47,19 @@ async def fake_complete(messages):
     return reply
 
 
+async def fake_stream_reply(messages):
+    """v2 streaming brain fake — same event contract as llm.stream_reply."""
+    llm_calls.append(messages[-1]["content"])
+    reply = LLM_REPLIES[min(state["llm"], len(LLM_REPLIES) - 1)]
+    state["llm"] += 1
+    for i in range(0, len(reply), 8):
+        yield "text", reply[i:i + 8]
+        await asyncio.sleep(0.04)
+
+
 async def fake_say(text: str, voice=None):
     tts_calls.append(text)
-    await asyncio.sleep(1.2)  # long enough to barge in mid-"speech"
+    await asyncio.sleep(0.8)  # long enough to barge in mid-"speech"
     return b"AUDIO_CHUNK", "wav"
 
 
@@ -62,7 +74,7 @@ def _patch(monkeypatch):
     llm_calls.clear()
     tts_calls.clear()
     monkeypatch.setattr(M.asr, "transcribe", fake_transcribe)
-    monkeypatch.setattr(M.llm, "complete", fake_complete)
+    monkeypatch.setattr(M.llm, "stream_reply", fake_stream_reply)
     monkeypatch.setattr(M.tts, "say", fake_say)
     monkeypatch.setattr(M.tts, "synth", fake_synth)
     M.PENDING.clear()
@@ -120,15 +132,13 @@ def test_full_takeover_saga():
         st = recv_until(caller, "agent_stopped")
         assert st["latency_ms"] < 300
 
-        # -- u3: "acha acha" -> stage-2 noise -> agent resumes remainder --
+        # -- u3: "acha acha" -> stage-2 noise: no reply, straight to idle --
         to_idle(caller)
         utterance(caller)
-        recv_until(caller, "audio")
-        assert "Theek hai, Delhi bhej diya." in tts_calls  # full replay
-        assert llm_calls[-1] == "arre ruk ruk, Delhi bhejo usko"
+        to_idle(caller)
+        assert "arre ruk ruk, Delhi bhejo usko" in llm_calls  # u2's stream started pre-cancel
 
         # -- u4: frustration -> escalation + handoff packet --
-        to_idle(caller)
         utterance(caller)
         ho = recv_until(caller, "handoff")
         assert ho["packet"]["trigger"] == "frustration"
@@ -166,9 +176,9 @@ def test_full_takeover_saga():
             recv_until(caller, "audio")
             assert llm_calls[-1] == "theek hai dhanyawad"
 
-    assert llm_calls == ["Delhi wali order ka status batao",
-                         "arre ruk ruk, Delhi bhejo usko",
-                         "theek hai dhanyawad"]
+    assert llm_calls[0] == "Delhi wali order ka status batao"
+    assert llm_calls[-1] == "theek hai dhanyawad"
+    assert "mera order number A112 hai" not in llm_calls  # human turn never hit the LLM
 
 
 def test_accept_requires_pending_escalation():

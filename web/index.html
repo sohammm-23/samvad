@@ -147,7 +147,7 @@
   </div>
 
   <div class="grid">
-    <div class="col"><h2>Transcript</h2><div id="tl"></div></div>
+    <div class="col"><h2>Transcript</h2><div id="partial" class="line you hidden" style="opacity:.55;font-style:italic"></div><div id="tl"></div></div>
     <div class="col"><h2>Dynamics feed</h2><div id="feed"></div></div>
     <div class="col"><h2>Human handoff</h2>
       <div id="noho">no escalation yet</div>
@@ -311,8 +311,14 @@ $("start").onclick = async () => {
     const m = JSON.parse(ev.data);
     if (m.type === "status") {
       $("state").textContent = m.state; $("state").className = m.state;
-    } else if (m.type === "transcript" && m.text) {
-      addLine("you", "You: " + m.text);
+    } else if (m.type === "transcript") {
+      if (m.final) {
+        $("partial").classList.add("hidden");
+        if (m.text) addLine("you", "You: " + m.text);
+      } else if (m.text) {
+        $("partial").textContent = "hearing: " + m.text + " …";
+        $("partial").classList.remove("hidden");
+      }
     } else if (m.type === "backchannel") {
       feed("bc: \u201c" + m.sound + "\u201d", "bc");
     } else if (m.type === "audio") {

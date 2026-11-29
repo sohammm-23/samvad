@@ -11,7 +11,9 @@ from .vad import pcm_to_wav
 GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 
 
-async def transcribe(pcm: bytes) -> str:
+async def transcribe(pcm: bytes, partial: bool = False) -> str:
+    # `partial` marks interim probe transcriptions (live UI + word probes);
+    # real providers treat them the same, tests use it to separate them.
     wav = pcm_to_wav(pcm, rate=settings.sample_rate)
     async with httpx.AsyncClient(timeout=30) as client:
         r = await client.post(
