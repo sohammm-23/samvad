@@ -27,6 +27,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import asr, llm, tts
+from . import call_planner
 from .backchannel import BackchannelEngine
 from .barge_in import BargeInJudge, classify_interrupt, estimate_remaining
 from .config import WEB_DIR, LOGS_DIR, settings
@@ -51,6 +52,7 @@ def ws_token() -> str:
 CONSOLES: set = set()      # connected human-agent desks
 SESSIONS: dict = {}        # sid -> Session
 PENDING: list = []         # sids with an unaccepted escalation
+LAST_PLAN: dict | None = None   # call plan waiting for the next phone call
 
 
 @app.on_event("startup")
@@ -121,6 +123,23 @@ async def twilio_place_call(request: Request):
     return JSONResponse({"ok": False, "error": r.text[:200]}, status_code=502)
 
 
+@app.post("/plan-call")
+async def plan_call(request: Request):
+    """Rehearse a call: research the purpose on the web, draft a humane
+    transcript, and stage the plan for the next phone call."""
+    global LAST_PLAN
+    body = (await request.json()) or {}
+    purpose = str(body.get("purpose", "")).strip()[:400]
+    if not purpose:
+        return JSONResponse({"ok": False, "error": "purpose required"}, status_code=400)
+    try:
+        plan = await call_planner.plan_call(purpose)
+        LAST_PLAN = plan
+        return JSONResponse({"ok": True, "plan": plan})
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)[:200]}, status_code=502)
+
+
 @app.websocket("/media-stream")
 async def media_stream(ws: WebSocket):
     """Twilio <-> Session bridge. Auth via the 'token' Stream Parameter in
@@ -152,6 +171,7 @@ async def media_stream(ws: WebSocket):
                 SESSIONS[session.sid] = session
                 adapter = TwilioMediaAdapter(ws, stream_sid)
                 session.ws = adapter  # Session.send -> mu-law events
+                session.call_plan = dict(LAST_PLAN) if LAST_PLAN else None
                 await session.status()
                 print(f"[phone] call connected (stream {stream_sid})", flush=True)
                 # Samvad opens the call in its own voice — never Twilio's
@@ -247,6 +267,7 @@ class Session:
         self.bad_frames = 0
         self.frame_in_state = 0
         self.echo_guard = 0  # frames to drop after killing TTS (echo tail)
+        self.call_plan: dict | None = None  # brief injected from the call planner
         self.loop: asyncio.AbstractEventLoop | None = None
 
     # -- transport -----------------------------------------------------------
@@ -423,8 +444,14 @@ class Session:
         self.fsm.transition("tts_start")
         await self.status()
         self.log.log("tts_start", is_resume=False, source="ai", streaming=True)
+        msgs = self.history[-12:]
+        if self.call_plan:
+            brief = json.dumps(self.call_plan, ensure_ascii=False)[:1800]
+            msgs = [{"role": "system",
+                     "content": f"LIVE CALL BRIEF — you rehearsed this call; follow its goal, "
+                                f"tone and humane principles: {brief}"}] + msgs
         try:
-            async for ev in llm.stream_reply(self.history[-12:]):
+            async for ev in llm.stream_reply(msgs):
                 if ev[0] == "text":
                     pending += ev[1]
                     full += ev[1]

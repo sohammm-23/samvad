@@ -34,16 +34,19 @@ Rules:
 MAX_TOOL_ROUNDS = 3
 
 
-async def complete(messages: list) -> str:
+async def complete(messages: list, tools: bool = True, system: str | None = None,
+                   max_tokens: int = 250) -> str:
+    sys_prompt = system if system is not None else SYSTEM_PROMPT
     payload = {
         "model": settings.llm_model,
-        "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + list(messages),
+        "messages": [{"role": "system", "content": sys_prompt}] + list(messages),
         "temperature": 0.4,
-        "max_tokens": 250,
+        "max_tokens": max_tokens,
         "stream": False,
-        "tools": agent_tools.TOOLS,
-        "tool_choice": "auto",
     }
+    if tools:  # the call planner runs tool-less — plain completion
+        payload["tools"] = agent_tools.TOOLS
+        payload["tool_choice"] = "auto"
     if "gpt-oss" in settings.llm_model:
         payload["reasoning_effort"] = "low"  # keep voice latency down
 

@@ -165,6 +165,16 @@
     </div>
   </div>
 
+  <!-- ===== call plan (rehearsal) ===== -->
+  <div id="planPanel" class="col" style="max-width:1120px;margin:16px auto;display:block">
+    <h2>Call plan — purpose → research → humane transcript</h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <input id="purpose" placeholder="purpose of the call — e.g. remind a customer about an overdue EMI, politely reschedule a delivery, survey a recent experience…">
+      <button id="planBtn">🧭 Plan the call</button>
+    </div>
+    <div id="planBody" class="muted" style="font-size:13px">Type a purpose → Samvad researches how professionals handle such calls, drafts humane principles + a demo transcript, and briefs the live phone call with it.</div>
+  </div>
+
   <!-- ===== agent desk popup (same tab, shadcn Dialog) ===== -->
   <div id="deskBackdrop" class="backdrop">
     <div class="modal">
@@ -423,6 +433,35 @@ $("deskSend").onclick = () => {
 };
 $("deskSay").addEventListener("keydown", e => { if (e.key === "Enter") $("deskSend").click(); });
 $("deskBack").onclick = () => deskWs.send(JSON.stringify({ type: "return_to_ai" }));
+
+/* ================= call plan (purpose → research → transcript) ================= */
+$("planBtn").onclick = async () => {
+  const purpose = $("purpose").value.trim();
+  if (!purpose) { $("planBody").textContent = "Type a purpose first."; return; }
+  $("planBtn").disabled = true;
+  $("planBody").innerHTML = '<span class="muted">researching how professionals handle this… drafting the humane call plan…</span>';
+  try {
+    const r = await fetch("/plan-call", { method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ purpose }) });
+    const m = await r.json();
+    if (!m.ok) { $("planBody").textContent = "planning failed: " + (m.error || "?"); }
+    else { renderPlan(m.plan); feed("call plan ready — the phone call will follow it", "bc"); }
+  } catch (e) { $("planBody").textContent = "planning failed: " + e; }
+  $("planBtn").disabled = false;
+};
+function renderPlan(p) {
+  const esc = s => (s || "").toString().replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  let h = `<div class="ho-val"><b>${esc(p.goal)}</b> · tone: ${esc(p.tone)}</div>`;
+  h += `<div class="ho-sec">Humane principles</div>`;
+  h += (p.humane_principles || []).map(x => `<div class="line bc">✔ ${esc(x)}</div>`).join("");
+  h += `<div class="ho-sec">Rehearsed transcript</div>`;
+  h += (p.transcript || []).map(t =>
+    `<div class="line ${t.role === "agent" ? "agent" : "you"}">${t.role === "agent" ? "Agent:" : "Caller:"} ${esc(t.text)}</div>`).join("");
+  h += `<div class="ho-sec">Risks / compliance</div>`;
+  h += (p.risks || []).map(x => `<div class="line stopmark">⚠ ${esc(x)}</div>`).join("");
+  $("planBody").innerHTML = h;
+}
 
 /* ================= place a phone call ================= */
 $("callBtn").onclick = async () => {
