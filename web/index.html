@@ -172,7 +172,7 @@
       <input id="purpose" placeholder="purpose of the call — e.g. remind a customer about an overdue EMI, politely reschedule a delivery, survey a recent experience…">
       <button id="planBtn">🧭 Plan the call</button>
     </div>
-    <div id="planBody" class="muted" style="font-size:13px">Type a purpose → Samvad researches how professionals handle such calls, drafts humane principles + a demo transcript, and briefs the live phone call with it.</div>
+    <div id="planBody" class="hidden" style="font-size:13px"></div>
   </div>
 
   <!-- ===== agent desk popup (same tab, shadcn Dialog) ===== -->
@@ -437,8 +437,9 @@ $("deskBack").onclick = () => deskWs.send(JSON.stringify({ type: "return_to_ai" 
 /* ================= call plan (purpose → research → transcript) ================= */
 $("planBtn").onclick = async () => {
   const purpose = $("purpose").value.trim();
-  if (!purpose) { $("planBody").textContent = "Type a purpose first."; return; }
+  if (!purpose) { return; }
   $("planBtn").disabled = true;
+  $("planBody").classList.remove("hidden");
   $("planBody").innerHTML = '<span class="muted">researching how professionals handle this… drafting the humane call plan…</span>';
   try {
     const r = await fetch("/plan-call", { method: "POST",
