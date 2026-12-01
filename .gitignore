@@ -5,3 +5,5 @@ __pycache__/
 logs/
 .pytest_cache/
 .DS_Store
+
+samples/

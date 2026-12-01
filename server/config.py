@@ -32,6 +32,9 @@ def _get(key: str, default: str = "") -> str:
 class Settings:
     def __init__(self):
         self.groq_api_key = _get("GROQ_API_KEY")
+        self.public_url = _get("SAMVAD_PUBLIC_URL", "")
+        self.twilio_account_sid = _get("TWILIO_ACCOUNT_SID", "")
+        self.twilio_auth_token = _get("TWILIO_AUTH_TOKEN", "")
         self.host = _get("SAMVAD_HOST", "127.0.0.1")
         self.port = int(_get("SAMVAD_PORT", "8000"))
         self.asr_model = _get("SAMVAD_ASR_MODEL", "whisper-large-v3")

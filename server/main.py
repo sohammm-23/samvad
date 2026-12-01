@@ -72,13 +72,12 @@ async def healthz():
 
 # ---- Twilio phone-call transport -------------------------------------------------
 def _public_ws_url() -> str:
-    base = (os.environ.get("SAMVAD_PUBLIC_URL")
-            or os.environ.get("ngrok_url", "")).rstrip("/")
+    base = settings.public_url.rstrip("/")
     if base.startswith("https://"):
-        return base.replace("https://", "wss://", 1)
+        return base.replace("https://", "wss://", 1) + "/media-stream"
     if base.startswith("http://"):
-        return base.replace("http://", "ws://", 1)
-    return base + "/media-stream" if base else ""
+        return base.replace("http://", "ws://", 1) + "/media-stream"
+    return ""
 
 
 @app.post("/twilio/voice")
