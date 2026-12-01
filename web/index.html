@@ -143,6 +143,7 @@
     <button id="stop" class="stop" disabled>Stop</button>
     <div id="state">idle</div>
     <div id="flash" class="flash"></div>
+    <button id="callBtn" class="desk" style="background:#16a34a">📞 Place a call</button>
     <button id="deskBtn" class="desk">Agent desk <span id="deskBadge" class="badge hidden">1</span></button>
   </div>
 
@@ -422,6 +423,21 @@ $("deskSend").onclick = () => {
 };
 $("deskSay").addEventListener("keydown", e => { if (e.key === "Enter") $("deskSend").click(); });
 $("deskBack").onclick = () => deskWs.send(JSON.stringify({ type: "return_to_ai" }));
+
+/* ================= place a phone call ================= */
+$("callBtn").onclick = async () => {
+  $("callBtn").disabled = true;
+  feed("placing call to your mobile…", "muted");
+  try {
+    const r = await fetch("/twilio/call", { method: "POST", headers: {"Content-Type": "application/json"}, body: "{}" });
+    const m = await r.json();
+    if (m.ok) feed("📞 call placed — pick up when it rings!", "stopmark");
+    else feed("call failed: " + (m.error || "").slice(0, 80), "stopmark");
+  } catch (e) {
+    feed("call failed: " + e, "stopmark");
+  }
+  $("callBtn").disabled = false;
+};
 </script>
 </body>
 </html>

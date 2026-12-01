@@ -33,7 +33,7 @@ from .config import WEB_DIR, LOGS_DIR, settings
 from .escalation import EscalationSentinel
 from .events import EventLog
 from .fsm import TurnFSM
-from .lexicons import HANDOFF_LINE
+from .lexicons import HANDOFF_LINE, PHONE_GREETING
 from .session import RateLimiter, rms_16
 from .twilio_bridge import mulaw_to_pcm16
 from .vad import EnergyVAD
@@ -99,6 +99,28 @@ async def twilio_voice(request: Request):
     return Response(xml, media_type="text/xml")
 
 
+@app.post("/twilio/call")
+async def twilio_place_call(request: Request):
+    """Place a Samvad phone call to the verified mobile. Body (optional):
+    {"to": "+91..."} — defaults to TWILIO_TO from .env. Consumes the trial's
+    75 free voice minutes."""
+    import httpx
+    to = (await request.json() or {}).get("to") or settings.twilio_default_to
+    voice_url = settings.public_url.rstrip("/") + "/twilio/voice"
+    if not settings.public_url or not settings.twilio_account_sid:
+        return JSONResponse({"ok": False, "error": "Twilio not configured"}, status_code=400)
+    auth = (settings.twilio_account_sid, settings.twilio_auth_token)
+    async with httpx.AsyncClient(timeout=30, auth=auth) as c:
+        r = await c.post(
+            f"https://api.twilio.com/2010-04-01/Accounts/{settings.twilio_account_sid}/Calls.json",
+            data={"To": to, "From": settings.twilio_from, "Url": voice_url})
+    if r.status_code < 300:
+        call_sid = r.json().get("sid", "")
+        print(f"[phone] call placed -> {to} ({call_sid})", flush=True)
+        return JSONResponse({"ok": True, "sid": call_sid, "to": to})
+    return JSONResponse({"ok": False, "error": r.text[:200]}, status_code=502)
+
+
 @app.websocket("/media-stream")
 async def media_stream(ws: WebSocket):
     """Twilio <-> Session bridge. Auth via the 'token' Stream Parameter in
@@ -132,6 +154,8 @@ async def media_stream(ws: WebSocket):
                 session.ws = adapter  # Session.send -> mu-law events
                 await session.status()
                 print(f"[phone] call connected (stream {stream_sid})", flush=True)
+                # Samvad opens the call in its own voice — never Twilio's
+                asyncio.create_task(session.speak(PHONE_GREETING, source="ai"))
 
                 async def drain():
                     carry = b""

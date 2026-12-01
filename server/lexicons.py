@@ -41,4 +41,9 @@ HANDOFF_LINE = (
     "Aapki poori baat aage transfer kar di hai. Ek minute dijiye."
 )
 
+PHONE_GREETING = (
+    "Namaste! Main Samvad hoon, aapka AI calling agent. "
+    "Bataiye, main aapki kya madad kar sakta hoon?"
+)
+
 STOPWORDS = {",", ".", "!", "?", ";", ":", "-", "—", "'", '"'}
