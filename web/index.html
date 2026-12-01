@@ -128,6 +128,13 @@
   #deskSay { flex:1; background:var(--card); border:1px solid var(--input); border-radius:10px;
              padding:9px 12px; color-scheme:light; }
   #deskSay:focus { outline:none; border-color:var(--ring); box-shadow:0 0 0 3px rgba(168,162,158,.25); }
+  .chip { background:var(--card); color:var(--foreground); border:1px solid var(--border);
+          padding:6px 14px; border-radius:999px; font-size:12.5px; }
+  .chip:hover:not(:disabled) { background:var(--muted); }
+  textarea#purpose { width:100%; background:var(--card); color:var(--foreground);
+                     border:1px solid var(--input); border-radius:10px; padding:9px 12px;
+                     font-size:13.5px; font-family:var(--sans); resize:vertical; color-scheme:light; }
+  textarea#purpose:focus { outline:none; border-color:var(--ring); box-shadow:0 0 0 3px rgba(168,162,158,.25); }
   #deskStatus { color:var(--agent); font-size:12px; margin-top:10px; min-height:16px; font-family:var(--mono); }
 </style>
 </head>
@@ -168,11 +175,18 @@
   <!-- ===== call plan (rehearsal) ===== -->
   <div id="planPanel" class="col" style="max-width:1120px;margin:16px auto;display:block">
     <h2>Call plan — purpose → research → humane transcript</h2>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-      <input id="purpose" placeholder="purpose of the call — e.g. remind a customer about an overdue EMI, politely reschedule a delivery, survey a recent experience…">
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+      <button class="chip" data-p="Remind a customer about an overdue EMI payment, respectfully">EMI reminder</button>
+      <button class="chip" data-p="Politely reschedule a delivery for tomorrow morning">Delivery reschedule</button>
+      <button class="chip" data-p="Apologize for a late pickup and offer a fair fix">Apology call</button>
+      <button class="chip" data-p="Confirm tomorrow's service appointment with a customer">Appointment confirm</button>
+      <button class="chip" data-p="Survey a customer's recent support experience">Experience survey</button>
+    </div>
+    <textarea id="purpose" rows="2" placeholder="…or write your own purpose for the call"></textarea>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
       <button id="planBtn">🧭 Plan the call</button>
     </div>
-    <div id="planBody" class="hidden" style="font-size:13px"></div>
+    <div id="planBody" class="muted" style="font-size:13px;margin-top:8px">Pick a scenario or write your own → Samvad researches how professionals handle such calls, drafts humane principles + a demo transcript, and briefs the live phone call with it.</div>
   </div>
 
   <!-- ===== agent desk popup (same tab, shadcn Dialog) ===== -->
@@ -435,6 +449,9 @@ $("deskSay").addEventListener("keydown", e => { if (e.key === "Enter") $("deskSe
 $("deskBack").onclick = () => deskWs.send(JSON.stringify({ type: "return_to_ai" }));
 
 /* ================= call plan (purpose → research → transcript) ================= */
+document.querySelectorAll(".chip").forEach(ch => {
+  ch.onclick = () => { $("purpose").value = ch.dataset.p; $("planBtn").click(); };
+});
 $("planBtn").onclick = async () => {
   const purpose = $("purpose").value.trim();
   if (!purpose) { return; }
