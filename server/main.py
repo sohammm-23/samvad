@@ -133,7 +133,9 @@ async def plan_call(request: Request):
     if not purpose:
         return JSONResponse({"ok": False, "error": "purpose required"}, status_code=400)
     try:
-        plan = await call_planner.plan_call(purpose)
+        plan = await call_planner.plan_call(
+            purpose,
+            extra_principles=[str(x)[:200] for x in (body.get("extra_principles") or [])][:10])
         LAST_PLAN = plan
         return JSONResponse({"ok": True, "plan": plan})
     except Exception as e:

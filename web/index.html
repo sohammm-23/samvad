@@ -125,6 +125,9 @@
   #deskLog { font-size:12.5px; max-height:240px; overflow:auto; }
   #deskLog .line { background:var(--card); }
   input { font-family:var(--sans); font-size:13.5px; color:var(--foreground); }
+  #newPrinciple { flex:1; background:var(--card); border:1px solid var(--input);
+                  border-radius:10px; padding:8px 12px; font-size:13px; color-scheme:light; }
+  #newPrinciple:focus { outline:none; border-color:var(--ring); box-shadow:0 0 0 3px rgba(168,162,158,.25); }
   #deskSay { flex:1; background:var(--card); border:1px solid var(--input); border-radius:10px;
              padding:9px 12px; color-scheme:light; }
   #deskSay:focus { outline:none; border-color:var(--ring); box-shadow:0 0 0 3px rgba(168,162,158,.25); }
@@ -449,6 +452,8 @@ $("deskSay").addEventListener("keydown", e => { if (e.key === "Enter") $("deskSe
 $("deskBack").onclick = () => deskWs.send(JSON.stringify({ type: "return_to_ai" }));
 
 /* ================= call plan (purpose → research → transcript) ================= */
+let userPrinciples = [];
+let lastPlan = null;
 document.querySelectorAll(".chip").forEach(ch => {
   ch.onclick = () => { $("purpose").value = ch.dataset.p; $("planBtn").click(); };
 });
@@ -461,24 +466,55 @@ $("planBtn").onclick = async () => {
   try {
     const r = await fetch("/plan-call", { method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({ purpose }) });
+      body: JSON.stringify({ purpose, extra_principles: userPrinciples }) });
     const m = await r.json();
     if (!m.ok) { $("planBody").textContent = "planning failed: " + (m.error || "?"); }
-    else { renderPlan(m.plan); feed("call plan ready — the phone call will follow it", "bc"); }
+    else { lastPlan = m.plan; renderPlan(m.plan); feed("call plan ready — the phone call will follow it", "bc"); }
   } catch (e) { $("planBody").textContent = "planning failed: " + e; }
   $("planBtn").disabled = false;
 };
 function renderPlan(p) {
   const esc = s => (s || "").toString().replace(/&/g, "&amp;").replace(/</g, "&lt;");
   let h = `<div class="ho-val"><b>${esc(p.goal)}</b> · tone: ${esc(p.tone)}</div>`;
-  h += `<div class="ho-sec">Humane principles</div>`;
-  h += (p.humane_principles || []).map(x => `<div class="line bc">✔ ${esc(x)}</div>`).join("");
+  h += `<div class="ho-sec">Humane principles <span style="text-transform:none;letter-spacing:0">(✎ = yours)</span></div>`;
+  h += (p.humane_principles || []).map(x =>
+    `<div class="line bc">✔ ${esc(x)}${userRemoveLink(x)}</div>`).join("");
+  h += `<div style="display:flex;gap:6px;margin:8px 0">
+          <input id="newPrinciple" placeholder="add your own humane principle…">
+          <button class="chip" id="addPrinBtn">+ Add</button>
+        </div>`;
   h += `<div class="ho-sec">Rehearsed transcript</div>`;
   h += (p.transcript || []).map(t =>
     `<div class="line ${t.role === "agent" ? "agent" : "you"}">${t.role === "agent" ? "Agent:" : "Caller:"} ${esc(t.text)}</div>`).join("");
   h += `<div class="ho-sec">Risks / compliance</div>`;
   h += (p.risks || []).map(x => `<div class="line stopmark">⚠ ${esc(x)}</div>`).join("");
   $("planBody").innerHTML = h;
+  $("addPrinBtn").onclick = addPrinciple;
+  $("newPrinciple").addEventListener("keydown", e => { if (e.key === "Enter") addPrinciple(); });
+}
+function userRemoveLink(x) {
+  const hit = userPrinciples.find(u => u.toLowerCase() === x.toLowerCase());
+  if (!hit) return "";
+  const safe = hit.replace(/'/g, "\\'").replace(/"/g, "&quot;");
+  return ` <a href="#" class="stopmark" onclick="removePrinciple('${safe}');return false" style="text-decoration:none">✎✕</a>`;
+}
+function addPrinciple() {
+  const v = $("newPrinciple").value.trim();
+  if (!v) return;
+  if (!userPrinciples.find(u => u.toLowerCase() === v.toLowerCase())) userPrinciples.push(v);
+  $("newPrinciple").value = "";
+  if (lastPlan) {
+    if (!lastPlan.humane_principles.find(p => p.toLowerCase() === v.toLowerCase()))
+      lastPlan.humane_principles.push(v);
+    renderPlan(lastPlan);
+  }
+}
+function removePrinciple(x) {
+  userPrinciples = userPrinciples.filter(u => u.toLowerCase() !== x.toLowerCase());
+  if (lastPlan) {
+    lastPlan.humane_principles = (lastPlan.humane_principles || []).filter(p => p.toLowerCase() !== x.toLowerCase());
+    renderPlan(lastPlan);
+  }
 }
 
 /* ================= place a phone call ================= */

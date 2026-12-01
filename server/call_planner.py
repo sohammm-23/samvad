@@ -97,7 +97,7 @@ def _normalize(plan: dict) -> dict:
     return plan
 
 
-async def plan_call(purpose: str) -> dict:
+async def plan_call(purpose: str, extra_principles: list | None = None) -> dict:
     results = await web_search(f"how to handle phone calls professionally India {purpose} "
                                "best practices humane script")
     search_text = "\n".join(
@@ -122,4 +122,10 @@ async def plan_call(purpose: str) -> dict:
                 "risks": ["planner JSON parse failed — showing raw draft"]}
     plan["purpose"] = purpose
     plan["search_used"] = len(results)
-    return _normalize(plan)
+    plan = _normalize(plan)
+    # user-authored principles ride in with full authority — merged last, deduped
+    for p in (extra_principles or [])[:10]:
+        p = str(p).strip()[:200]
+        if p and not any(p.lower() == x.lower() for x in plan["humane_principles"]):
+            plan["humane_principles"].append(p)
+    return plan
