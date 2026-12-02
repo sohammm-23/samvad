@@ -1,0 +1,24 @@
+# Render Blueprint — deploy Samvad with one click after the repo is on GitHub.
+# Render dashboard -> New + -> Blueprint -> pick the repo -> fill the sync:false secrets.
+services:
+  - type: web
+    name: samvad
+    runtime: python
+    plan: free                    # free tier: spins down after 15 min idle (first call after a nap has a ~30-60s cold start)
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn server.main:app --host 0.0.0.0 --port $PORT --workers 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.6"
+      - key: GROQ_API_KEY
+        sync: false               # paste in Render dashboard — never committed
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_TO
+        sync: false               # your verified mobile
+      - key: TWILIO_FROM
+        sync: false               # your Twilio trial number
+      - key: SAMVAD_PUBLIC_URL
+        sync: false               # https://samvad-xxxx.onrender.com once deployed
