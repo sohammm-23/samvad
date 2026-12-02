@@ -145,7 +145,8 @@
   <div class="hero">
     <h1>Samvad</h1>
     <p class="hero-tag">Don’t wait, <em>just interrupt.</em></p>
-    <p class="sub">Speak after Start · interrupt mid-sentence · “acha acha” = noise · “bakwas mat karo” = escalation</p>
+    <p class="sub">An AI calling agent that rehearses humane conversations before making them — turn-taking, barge-in, backchannels, and human handoff, measured end to end.<br>
+    Three things to try: ① plan a call from a purpose below · ② hit 📞 Place a call · ③ open the Agent desk and watch a human takeover. Speak after Start · interrupt mid-sentence · “acha acha” = noise · “bakwas mat karo” = escalation.</p>
   </div>
 
   <div class="controls">
@@ -154,6 +155,7 @@
     <div id="state">idle</div>
     <div id="flash" class="flash"></div>
     <button id="callBtn" class="desk" style="background:#16a34a">📞 Place a call</button>
+    <button id="copyLink" class="desk" style="background:#374151">🔗 Copy link</button>
     <button id="deskBtn" class="desk">Agent desk <span id="deskBadge" class="badge hidden">1</span></button>
   </div>
 
@@ -530,6 +532,16 @@ $("callBtn").onclick = async () => {
     feed("call failed: " + e, "stopmark");
   }
   $("callBtn").disabled = false;
+};
+
+/* ================= share link ================= */
+$("copyLink").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(location.href);
+    feed("share link copied — it opens Samvad on any browser", "bc");
+  } catch (e) {
+    feed("copy this URL: " + location.href, "bc");
+  }
 };
 </script>
 </body>
