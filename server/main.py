@@ -85,8 +85,10 @@ def _public_ws_url() -> str:
 @app.post("/twilio/voice")
 async def twilio_voice(request: Request):
     """Voice webhook: answers the call and opens the bidirectional media
-    stream into Samvad. Set SAMVAD_PUBLIC_URL (ngrok) before dialing."""
-    ws_url = _public_ws_url()
+    stream into Samvad. The stream URL derives from the request's own host
+    (correct on any deploy), falling back to SAMVAD_PUBLIC_URL for tunnels."""
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    ws_url = f"wss://{host}/media-stream" if host else _public_ws_url()
     if not ws_url:
         return Response(
             '<?xml version="1.0" encoding="UTF-8"?><Response><Say>Samvad is not '
