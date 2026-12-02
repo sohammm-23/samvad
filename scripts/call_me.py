@@ -12,8 +12,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from server.config import settings  # noqa: E402
 
-DEFAULT_TO = "+919518851190"
-FROM = "+17372212163"  # Twilio trial number
+DEFAULT_TO = settings.twilio_default_to  # set TWILIO_TO in .env — no personal data in the repo
+FROM = settings.twilio_from  # set TWILIO_FROM in .env
 
 
 async def main():

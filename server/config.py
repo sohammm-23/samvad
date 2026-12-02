@@ -35,7 +35,7 @@ class Settings:
         self.public_url = _get("SAMVAD_PUBLIC_URL", "")
         self.twilio_account_sid = _get("TWILIO_ACCOUNT_SID", "")
         self.twilio_auth_token = _get("TWILIO_AUTH_TOKEN", "")
-        self.twilio_default_to = _get("TWILIO_TO", "+919518851190")
+        self.twilio_default_to = _get("TWILIO_TO", "")
         self.twilio_from = _get("TWILIO_FROM", "+17372212163")
         self.host = _get("SAMVAD_HOST", "127.0.0.1")
         self.port = int(_get("SAMVAD_PORT", "8000"))
