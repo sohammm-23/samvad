@@ -21,4 +21,6 @@ services:
       - key: TWILIO_FROM
         sync: false               # your Twilio trial number
       - key: SAMVAD_PUBLIC_URL
-        sync: false               # https://samvad-xxxx.onrender.com once deployed
+        sync: false               # optional on Render — the app derives URLs from request hosts
+      - key: SAMVAD_WS_TOKEN
+        sync: false               # pin a fixed value here so the shareable link survives redeploys

@@ -107,11 +107,18 @@ async def twilio_voice(request: Request):
 async def twilio_place_call(request: Request):
     """Place a Samvad phone call to the verified mobile. Body (optional):
     {"to": "+91..."} — defaults to TWILIO_TO from .env. Consumes the trial's
-    75 free voice minutes."""
+    75 free voice minutes. The call's TwiML URL derives from this request's
+    own host, so it lands back on whichever instance served it."""
     import httpx
     to = (await request.json() or {}).get("to") or settings.twilio_default_to
-    voice_url = settings.public_url.rstrip("/") + "/twilio/voice"
-    if not settings.public_url or not settings.twilio_account_sid:
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    if host:
+        voice_url = f"https://{host}/twilio/voice"
+    elif settings.public_url:
+        voice_url = settings.public_url.rstrip("/") + "/twilio/voice"
+    else:
+        return JSONResponse({"ok": False, "error": "Twilio not configured"}, status_code=400)
+    if not (settings.twilio_account_sid and settings.twilio_auth_token and settings.twilio_from):
         return JSONResponse({"ok": False, "error": "Twilio not configured"}, status_code=400)
     auth = (settings.twilio_account_sid, settings.twilio_auth_token)
     async with httpx.AsyncClient(timeout=30, auth=auth) as c:
